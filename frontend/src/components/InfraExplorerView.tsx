@@ -3,8 +3,6 @@ import {
   Search,
   ChevronDown,
   ChevronRight,
-  SlidersHorizontal,
-  Settings,
   ExternalLink,
   X,
   PanelLeftClose,
@@ -30,6 +28,8 @@ import {
   CartesianGrid,
   LineChart,
   Line,
+  BarChart,
+  Bar,
 } from 'recharts';
 import { ContainerInfo, SentinelSnapshot } from '../types/sentinel';
 import { ClusterMapView } from './ClusterMapView';
@@ -85,9 +85,8 @@ export const InfraExplorerView: React.FC<Props> = ({
   const [tagChips, setTagChips] = useState<string[]>([]);
   const [groupBy, setGroupBy] = useState<string>('none');
   const [facetSearch, setFacetSearch] = useState('');
-  const [compactRows, setCompactRows] = useState(false);
-  const [showCustomize, setShowCustomize] = useState(false);
-  const [showNetCols, setShowNetCols] = useState(true);
+  const compactRows = false;
+  const showNetCols = true;
   const [rowMenu, setRowMenu] = useState<{ item: Record<string, any>; kind: ResourceKey } | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [openFacets, setOpenFacets] = useState<Record<string, boolean>>({
@@ -172,6 +171,64 @@ export const InfraExplorerView: React.FC<Props> = ({
     }));
   }, [filteredContainers, xMetric, yMetric]);
 
+  const resourceBarData = useMemo(() => {
+    if (resource === 'clusters') {
+      return filteredClusters.map((c: any) => ({
+        name: String(c.name).slice(0, 18),
+        primary: Number(c.cpu_usage_pct || 0),
+        secondary: Number(c.mem_usage_pct || 0),
+        pLabel: 'CPU %',
+        sLabel: 'Mem %',
+      }));
+    }
+    if (resource === 'pods') {
+      return filteredPods.slice(0, 16).map((p: any) => ({
+        name: String(p.pod_name).slice(0, 16),
+        primary: Number(p.cpu_pct || 0),
+        secondary: Number(p.restarts || 0),
+        pLabel: 'CPU %',
+        sLabel: 'Restarts',
+      }));
+    }
+    if (resource === 'deployments') {
+      return filteredDeployments.slice(0, 16).map((d: any) => ({
+        name: String(d.name).slice(0, 16),
+        primary: Number(d.available || 0),
+        secondary: Number(d.unavailable || 0),
+        pLabel: 'Available',
+        sLabel: 'Unavailable',
+      }));
+    }
+    if (resource === 'replica_sets') {
+      return filteredRS.slice(0, 16).map((r: any) => ({
+        name: String(r.name).slice(0, 16),
+        primary: Number(r.ready || 0),
+        secondary: Math.max(0, Number(r.desired || 0) - Number(r.ready || 0)),
+        pLabel: 'Ready',
+        sLabel: 'Not Ready',
+      }));
+    }
+    if (resource === 'services') {
+      return filteredServices.slice(0, 16).map((s: any) => ({
+        name: String(s.name).slice(0, 16),
+        primary: Number(s.endpoints || 0),
+        secondary: 0,
+        pLabel: 'Endpoints',
+        sLabel: 'Errors',
+      }));
+    }
+    if (resource === 'nodes') {
+      return filteredNodes.slice(0, 16).map((n: any) => ({
+        name: String(n.name).slice(0, 16),
+        primary: Number(n.cpu_pct || 0),
+        secondary: Number(n.mem_pct || 0),
+        pLabel: 'CPU %',
+        sLabel: 'Mem %',
+      }));
+    }
+    return [];
+  }, [resource, filteredClusters, filteredPods, filteredDeployments, filteredRS, filteredServices, filteredNodes]);
+
   const activeRowsCount =
     resource === 'containers'
       ? filteredContainers.length
@@ -239,7 +296,7 @@ export const InfraExplorerView: React.FC<Props> = ({
             value={filterInput}
             onChange={(e) => setFilterInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && addFilterChipFromInput()}
-            placeholder="Filter by tag or label (e.g. service:api, pod_status:crashloopbackoff) — Enter"
+            placeholder="Filter by tag or label (e.g. service:api, pod_status:crashloopbackoff) - Enter"
             className="flex-1 min-w-[180px] bg-transparent text-xs font-mono text-txt focus:outline-none py-0.5"
           />
           {(tagChips.length > 0 || filterInput) && (
@@ -274,12 +331,12 @@ export const InfraExplorerView: React.FC<Props> = ({
       </div>
 
       {/* Main Split Body */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Left Resource Selector + Facet Accordions */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Left Resource Selector + Facet Accordions (Full-Height + Scrollable) */}
         {!hideControls && (
-          <aside className="lg:col-span-3 space-y-3">
+          <aside className="lg:col-span-3 flex flex-col gap-3 min-h-[calc(100vh-140px)]">
             {/* Select a resource (7) */}
-            <div className="rounded-xl bg-panel border border-borderCol overflow-hidden">
+            <div className="rounded-xl bg-panel border border-borderCol overflow-hidden shrink-0">
               <div className="px-3.5 py-2 bg-panelAlt border-b border-borderCol text-xs font-semibold text-txt">
                 Select a resource (7)
               </div>
@@ -304,12 +361,19 @@ export const InfraExplorerView: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Facet Accordions */}
-            <div className="rounded-xl bg-panel border border-borderCol overflow-hidden">
-              <div className="px-3.5 py-2 bg-panelAlt border-b border-borderCol flex items-center justify-between">
+            {/* Facet Accordions (Scrollable Body) */}
+            <div className="rounded-xl bg-panel border border-borderCol overflow-hidden flex-1 min-h-0 flex flex-col">
+              <div className="px-3.5 py-2 bg-panelAlt border-b border-borderCol flex items-center justify-between shrink-0">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">Infrastructure Facets</span>
+                <button
+                  onClick={() => setHideControls(true)}
+                  className="text-[11px] font-mono text-muted hover:text-txt"
+                  title="Hide sidebar controls"
+                >
+                  Hide
+                </button>
               </div>
-              <div className="p-2.5 border-b border-borderCol">
+              <div className="p-2.5 border-b border-borderCol shrink-0">
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-muted" />
                   <input
@@ -321,6 +385,7 @@ export const InfraExplorerView: React.FC<Props> = ({
                 </div>
               </div>
 
+              <div className="flex-1 overflow-y-auto">
               {/* Status Facet */}
               <div className="border-b border-borderCol">
                 <div className="px-3 py-2 flex items-center justify-between text-xs font-semibold text-txt">
@@ -344,7 +409,7 @@ export const InfraExplorerView: React.FC<Props> = ({
                         return (
                           <label key={st.chip} className="flex items-center gap-2 text-xs py-0.5 cursor-pointer hover:bg-panelAlt/60 rounded px-1">
                             <input type="checkbox" checked={checked} onChange={() => toggleChip(st.chip)} className="rounded" />
-                            <span className={`w-1 h-3.5 rounded-full ${st.color}`} />
+                            <span className={`w-1 h-3.5 rounded ${st.color}`} />
                             <span className="text-txt">{st.label}</span>
                           </label>
                         );
@@ -441,12 +506,13 @@ export const InfraExplorerView: React.FC<Props> = ({
                   </div>
                 )}
               </div>
+              </div>
             </div>
           </aside>
         )}
 
         {/* Right Workspace */}
-        <div className={hideControls ? 'lg:col-span-12 space-y-3' : 'lg:col-span-9 space-y-3'}>
+        <div className={`${hideControls ? 'lg:col-span-12' : 'lg:col-span-9'} flex flex-col gap-3 h-full`}>
           {/* Sub-Tabs Overview | Cluster Map + View Dashboard */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderCol pb-1">
             <div className="flex items-center gap-4">
@@ -468,7 +534,12 @@ export const InfraExplorerView: React.FC<Props> = ({
               </button>
             </div>
             <button
-              onClick={() => onNavigateDashboard('overview')}
+              onClick={() => {
+                if (resource === 'pods') onNavigateDashboard('overview:k8s_pods');
+                else if (resource === 'replica_sets') onNavigateDashboard('overview:k8s_replicasets');
+                else if (resource === 'deployments') onNavigateDashboard('overview:k8s_deployments');
+                else onNavigateDashboard('overview');
+              }}
               className="px-2.5 py-1 rounded bg-panel border border-borderCol text-xs text-txt hover:border-violetAccent flex items-center gap-1"
             >
               View {RESOURCE_MENU.find((r) => r.key === resource)?.label} Dashboard <ExternalLink className="w-3 h-3" />
@@ -479,112 +550,144 @@ export const InfraExplorerView: React.FC<Props> = ({
             <ClusterMapView snapshot={snapshot} envFilter={envFilter} onSelectContainer={onSelectContainer} />
           ) : (
             <>
-              {/* Summary Graphs (Scatter Plot + Timeseries) on Containers */}
-              {resource === 'containers' && (
-                <div className="rounded-xl bg-panel border border-borderCol overflow-hidden">
-                  <div className="px-4 py-2 border-b border-borderCol flex items-center justify-between bg-panelAlt/50">
-                    <button
-                      onClick={() => setShowSummaryGraphs((v) => !v)}
-                      className="text-xs font-semibold text-txt flex items-center gap-1.5"
-                    >
-                      {showSummaryGraphs ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                      Summary Graphs
-                    </button>
-                    {showSummaryGraphs && (
-                      <div className="flex items-center gap-1 bg-panel border border-borderCol rounded-lg p-0.5 text-xs">
-                        <button
-                          onClick={() => setGraphTab('scatter')}
-                          className={`px-2.5 py-0.5 rounded font-medium ${graphTab === 'scatter' ? 'bg-[#0B66C3] text-white' : 'text-muted'}`}
-                        >
-                          Scatter Plot
-                        </button>
-                        <button
-                          onClick={() => setGraphTab('timeseries')}
-                          className={`px-2.5 py-0.5 rounded font-medium ${graphTab === 'timeseries' ? 'bg-[#0B66C3] text-white' : 'text-muted'}`}
-                        >
-                          Timeseries
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {showSummaryGraphs && graphTab === 'scatter' && (
-                    <div className="p-3.5 space-y-2.5">
-                      <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-muted">x-axis</span>
-                          <select value={xMetric} onChange={(e) => setXMetric(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
-                            <option value="cpu_pct">Avg Total CPU %</option>
-                            <option value="rps">Avg RPS</option>
-                          </select>
-                          <select value={xScale} onChange={(e) => setXScale(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
-                            <option value="linear">Linear scale</option>
-                            <option value="log">Log scale</option>
-                          </select>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-muted">y-axis</span>
-                          <select value={yMetric} onChange={(e) => setYMetric(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
-                            <option value="mem_mb">Avg RSS Memory (MB)</option>
-                            <option value="p95_ms">Avg p95 Latency (ms)</option>
-                          </select>
-                          <select value={yScale} onChange={(e) => setYScale(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
-                            <option value="linear">Linear scale</option>
-                            <option value="log">Log scale</option>
-                          </select>
-                        </div>
-                        <span className="text-muted ml-auto">Showing {scatterData.length} container groups</span>
-                      </div>
-                      <div className="h-52">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <ScatterChart margin={{ top: 8, right: 16, bottom: 8, left: 0 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                            <XAxis
-                              type="number"
-                              dataKey="x"
-                              scale={xScale}
-                              domain={['auto', 'auto']}
-                              name={xMetric === 'cpu_pct' ? 'CPU %' : 'RPS'}
-                              tick={{ fontSize: 10, fill: 'var(--muted)' }}
-                            />
-                            <YAxis
-                              type="number"
-                              dataKey="y"
-                              scale={yScale}
-                              domain={['auto', 'auto']}
-                              name={yMetric === 'mem_mb' ? 'RSS MB' : 'p95 ms'}
-                              tick={{ fontSize: 10, fill: 'var(--muted)' }}
-                            />
-                            <ZAxis type="number" dataKey="z" range={[60, 520]} />
-                            <Tooltip
-                              cursor={{ strokeDasharray: '3 3' }}
-                              contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }}
-                              formatter={(val: any, name: any) => [val, name]}
-                            />
-                            <Scatter data={scatterData} fill="#4A7BB7" fillOpacity={0.72} />
-                          </ScatterChart>
-                        </ResponsiveContainer>
-                      </div>
-                    </div>
-                  )}
-
-                  {showSummaryGraphs && graphTab === 'timeseries' && (
-                    <div className="p-3.5 h-56">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={snapshot.metric_history}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                          <XAxis dataKey="ts" hide />
-                          <YAxis tick={{ fontSize: 10, fill: 'var(--muted)' }} />
-                          <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }} />
-                          <Line type="monotone" dataKey="p95_ms" name="p95 ms" stroke="var(--cyan)" strokeWidth={2} dot={false} />
-                          <Line type="monotone" dataKey="api_mem_mb" name="API Mem MB" stroke="var(--violet)" strokeWidth={2} dot={false} />
-                          <Line type="monotone" dataKey="rps" name="RPS" stroke="var(--healthy)" strokeWidth={2} dot={false} />
-                        </LineChart>
-                      </ResponsiveContainer>
+              {/* Summary Graphs (All 7 Resources) */}
+              <div className="rounded-xl bg-panel border border-borderCol overflow-hidden shrink-0">
+                <div className="px-4 py-2 border-b border-borderCol flex items-center justify-between bg-panelAlt/50">
+                  <button
+                    onClick={() => setShowSummaryGraphs((v) => !v)}
+                    className="text-xs font-semibold text-txt flex items-center gap-1.5"
+                  >
+                    {showSummaryGraphs ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    Summary Graphs
+                  </button>
+                  {showSummaryGraphs && (
+                    <div className="flex items-center gap-1 bg-panel border border-borderCol rounded-lg p-0.5 text-xs">
+                      <button
+                        onClick={() => setGraphTab('scatter')}
+                        className={`px-2.5 py-0.5 rounded font-medium ${graphTab === 'scatter' ? 'bg-[#0B66C3] text-white' : 'text-muted'}`}
+                      >
+                        {resource === 'containers' ? 'Scatter Plot' : 'Distribution'}
+                      </button>
+                      <button
+                        onClick={() => setGraphTab('timeseries')}
+                        className={`px-2.5 py-0.5 rounded font-medium ${graphTab === 'timeseries' ? 'bg-[#0B66C3] text-white' : 'text-muted'}`}
+                      >
+                        Timeseries
+                      </button>
                     </div>
                   )}
                 </div>
-              )}
+
+                {showSummaryGraphs && graphTab === 'scatter' && resource === 'containers' && (
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-muted">x-axis</span>
+                        <select value={xMetric} onChange={(e) => setXMetric(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
+                          <option value="cpu_pct">Avg Total CPU %</option>
+                          <option value="rps">Avg RPS</option>
+                        </select>
+                        <select value={xScale} onChange={(e) => setXScale(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
+                          <option value="linear">Linear scale</option>
+                          <option value="log">Log scale</option>
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-muted">y-axis</span>
+                        <select value={yMetric} onChange={(e) => setYMetric(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
+                          <option value="mem_mb">Avg RSS Memory (MB)</option>
+                          <option value="p95_ms">Avg p95 Latency (ms)</option>
+                        </select>
+                        <select value={yScale} onChange={(e) => setYScale(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
+                          <option value="linear">Linear scale</option>
+                          <option value="log">Log scale</option>
+                        </select>
+                      </div>
+                      <span className="text-muted ml-auto">Showing {scatterData.length} container groups</span>
+                    </div>
+                    <div className="h-52">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <ScatterChart margin={{ top: 8, right: 16, bottom: 8, left: 0 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                          <XAxis
+                            type="number"
+                            dataKey="x"
+                            scale={xScale}
+                            domain={['auto', 'auto']}
+                            tickCount={7}
+                            tickFormatter={(v) => (Number(v) >= 10 ? Math.round(Number(v)).toString() : Number(v).toFixed(1))}
+                            name={xMetric === 'cpu_pct' ? 'CPU %' : 'RPS'}
+                            tick={{ fontSize: 10, fill: 'var(--muted)' }}
+                          />
+                          <YAxis
+                            type="number"
+                            dataKey="y"
+                            scale={yScale}
+                            domain={['auto', 'auto']}
+                            tickCount={5}
+                            tickFormatter={(v) => Math.round(Number(v)).toString()}
+                            name={yMetric === 'mem_mb' ? 'RSS MB' : 'p95 ms'}
+                            tick={{ fontSize: 10, fill: 'var(--muted)' }}
+                          />
+                          <ZAxis type="number" dataKey="z" range={[60, 520]} />
+                          <Tooltip
+                            cursor={{ strokeDasharray: '3 3' }}
+                            contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }}
+                            formatter={(val: any, name: any) => [val, name]}
+                          />
+                          <Scatter data={scatterData} fill="#4A7BB7" fillOpacity={0.72} />
+                        </ScatterChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+
+                {showSummaryGraphs && graphTab === 'scatter' && resource !== 'containers' && (
+                  <div className="p-3.5 h-52">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={resourceBarData} margin={{ top: 6, right: 12, bottom: 4, left: 0 }}>
+                        <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border)" opacity={0.55} />
+                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'var(--muted)' }} axisLine={{ stroke: 'var(--border)' }} tickLine={false} />
+                        <YAxis tick={{ fontSize: 10, fill: 'var(--muted)' }} axisLine={false} tickLine={false} />
+                        <Tooltip
+                          cursor={{ fill: 'rgba(11, 102, 195, 0.06)' }}
+                          contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11, borderRadius: 8 }}
+                        />
+                        <Bar
+                          dataKey="primary"
+                          name={resourceBarData[0]?.pLabel || 'Primary'}
+                          fill="#2563EB"
+                          maxBarSize={36}
+                          radius={[4, 4, 0, 0]}
+                        />
+                        <Bar
+                          dataKey="secondary"
+                          name={resourceBarData[0]?.sLabel || 'Secondary'}
+                          fill="#38BDF8"
+                          maxBarSize={36}
+                          radius={[4, 4, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+
+                {showSummaryGraphs && graphTab === 'timeseries' && (
+                  <div className="p-3.5 h-52">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={snapshot.metric_history}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                        <XAxis dataKey="ts" hide />
+                        <YAxis tick={{ fontSize: 10, fill: 'var(--muted)' }} />
+                        <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }} />
+                        <Line type="monotone" dataKey="p95_ms" name="p95 ms" stroke="var(--cyan)" strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="api_mem_mb" name="API Mem MB" stroke="var(--violet)" strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="rps" name="RPS" stroke="var(--healthy)" strokeWidth={2} dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
 
               {/* Control Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -600,37 +703,10 @@ export const InfraExplorerView: React.FC<Props> = ({
                     Showing 1–{activeRowsCount} of {activeRowsCount} matching {resource.replace('_', ' ')}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 relative">
-                  <button
-                    onClick={() => setCompactRows((v) => !v)}
-                    className="px-2.5 py-1 rounded bg-panel border border-borderCol text-txt hover:border-violetAccent flex items-center gap-1"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" /> {compactRows ? 'Comfortable' : 'Display Options'}
-                  </button>
-                  <button
-                    onClick={() => setShowCustomize((v) => !v)}
-                    className="px-2.5 py-1 rounded bg-panel border border-borderCol text-txt hover:border-violetAccent flex items-center gap-1"
-                  >
-                    <Settings className="w-3.5 h-3.5" /> Customize
-                  </button>
-                  {showCustomize && (
-                    <div className="absolute right-0 top-8 z-30 p-3 rounded-lg bg-panel border border-borderCol shadow-xl w-48 space-y-1.5 text-xs">
-                      <div className="font-semibold text-txt">Columns</div>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" checked={showNetCols} onChange={() => setShowNetCols((v) => !v)} />
-                        <span>Show TX / RX</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" checked={compactRows} onChange={() => setCompactRows((v) => !v)} />
-                        <span>Compact density</span>
-                      </label>
-                    </div>
-                  )}
-                </div>
               </div>
 
               {/* Resource Table */}
-              <div className="rounded-xl bg-panel border border-borderCol overflow-x-auto">
+              <div className="flex-1 min-h-0 rounded-xl bg-panel border border-borderCol overflow-x-auto max-h-[540px] overflow-y-auto">
                 {resource === 'containers' && (
                   <table className="w-full text-left text-xs">
                     <thead className="bg-panelAlt text-muted font-mono text-[11px] border-b border-borderCol">
@@ -979,7 +1055,7 @@ export const InfraExplorerView: React.FC<Props> = ({
                   }}
                   className="w-full text-left px-3 py-1.5 rounded hover:bg-panelAlt text-txt flex items-center gap-2"
                 >
-                  <span className="w-2 h-2 rounded-full bg-[#326CE5]" />
+                  <span className="w-2 h-2 rounded-sm bg-[#326CE5]" />
                   <span>{label}</span>
                 </button>
               ))}

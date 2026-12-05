@@ -20,11 +20,19 @@ export const LedgerView: React.FC<Props> = ({ snapshot, onVerifyLedger, onUnfree
   };
 
   const downloadLedger = () => {
-    const blob = new Blob([JSON.stringify(snapshot.ledger.entries, null, 2)], { type: 'application/json' });
+    const entries = snapshot.ledger.entries || [];
+    const envelope = {
+      schema: 'healy.ledger.export.v1',
+      validated: Boolean(snapshot.ledger.valid),
+      exported_at: new Date().toISOString(),
+      count: entries.length,
+      data: entries,
+    };
+    const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sentinel-proof-ledger.json';
+    a.download = 'healy-proof-ledger.json';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -35,7 +43,7 @@ export const LedgerView: React.FC<Props> = ({ snapshot, onVerifyLedger, onUnfree
       <div className="p-4 rounded-xl bg-panel border border-borderCol space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-txt">Learn Phase — Signature-Scoped Trust Posterior (CH3)</h2>
+            <h2 className="text-sm font-semibold text-txt">Learn Phase: Signature-Scoped Trust Posterior (CH3)</h2>
             <p className="text-xs text-muted">
               Beta(1,1) posterior with 30-day decay, fingerprint scoping, and 3/hr · 12/day budget. Trust is a policy signal from observed trials, not a reliability guarantee.
             </p>
@@ -78,16 +86,24 @@ export const LedgerView: React.FC<Props> = ({ snapshot, onVerifyLedger, onUnfree
               </tr>
             </thead>
             <tbody className="divide-y divide-borderCol">
-              {snapshot.trust.rows.slice().reverse().map((r) => (
-                <tr key={r.run_id} className="hover:bg-panelAlt/40">
-                  <td className="px-3 py-2 text-txt">{r.run_id} {r.is_fixture && <span className="text-degraded">[FIXTURE]</span>}</td>
-                  <td className="px-3 py-2 text-txt">{r.action} ({r.service})</td>
-                  <td className="px-3 py-2 text-muted">{r.fingerprint}</td>
-                  <td className="px-3 py-2">{r.verify_pass ? <span className="text-healthy">PASS</span> : <span className="text-critical">FAIL</span>}</td>
-                  <td className="px-3 py-2">{r.durable ? <span className="text-healthy">true</span> : <span className="text-critical">false</span>}</td>
-                  <td className="px-3 py-2 text-muted">{r.is_auto ? 'auto' : 'human'}</td>
+              {snapshot.trust.rows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-3 py-4 text-center text-muted">
+                    No trust trials recorded yet for this signature. Trigger a fault recovery from Overview to observe Beta posterior updates.
+                  </td>
                 </tr>
-              ))}
+              ) : (
+                snapshot.trust.rows.slice().reverse().map((r) => (
+                  <tr key={r.run_id} className="hover:bg-panelAlt/40">
+                    <td className="px-3 py-2 text-txt">{r.run_id} {r.is_fixture && <span className="text-degraded">[FIXTURE]</span>}</td>
+                    <td className="px-3 py-2 text-txt">{r.action} ({r.service})</td>
+                    <td className="px-3 py-2 text-muted">{r.fingerprint}</td>
+                    <td className="px-3 py-2">{r.verify_pass ? <span className="text-healthy">PASS</span> : <span className="text-critical">FAIL</span>}</td>
+                    <td className="px-3 py-2">{r.durable ? <span className="text-healthy">true</span> : <span className="text-critical">false</span>}</td>
+                    <td className="px-3 py-2 text-muted">{r.is_auto ? 'auto' : 'human'}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -122,10 +138,10 @@ export const LedgerView: React.FC<Props> = ({ snapshot, onVerifyLedger, onUnfree
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-6 overflow-x-auto border border-borderCol rounded-lg">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          <div className="lg:col-span-6 overflow-x-auto overflow-y-auto h-[460px] border border-borderCol rounded-lg">
             <table className="w-full text-left text-xs font-mono">
-              <thead className="bg-panelAlt text-muted">
+              <thead className="bg-panelAlt text-muted sticky top-0 z-10 border-b border-borderCol">
                 <tr>
                   <th className="px-3 py-2">Seq</th>
                   <th className="px-3 py-2">Incident</th>
@@ -137,7 +153,7 @@ export const LedgerView: React.FC<Props> = ({ snapshot, onVerifyLedger, onUnfree
                   <tr
                     key={e.seq}
                     onClick={() => setSelectedEntry(e)}
-                    className={`cursor-pointer hover:bg-panelAlt/50 ${selectedEntry?.seq === e.seq ? 'bg-violetAccent/15' : ''}`}
+                    className={`cursor-pointer hover:bg-panelAlt/50 ${(selectedEntry?.seq ?? snapshot.ledger.entries[0]?.seq) === e.seq ? 'bg-violetAccent/15' : ''}`}
                   >
                     <td className="px-3 py-2 text-txt">#{e.seq}</td>
                     <td className="px-3 py-2 text-cyanGlow">{e.incident_id}</td>
@@ -148,7 +164,7 @@ export const LedgerView: React.FC<Props> = ({ snapshot, onVerifyLedger, onUnfree
             </table>
           </div>
           <div className="lg:col-span-6">
-            <pre className="p-3 rounded-lg bg-codeBg border border-borderCol text-[11px] font-mono max-h-80 overflow-auto text-txt">
+            <pre className="p-3 rounded-lg bg-codeBg border border-borderCol text-[11px] font-mono h-[460px] overflow-auto text-txt">
               {JSON.stringify(selectedEntry || snapshot.ledger.entries[0] || { note: 'Select a ledger entry' }, null, 2)}
             </pre>
           </div>

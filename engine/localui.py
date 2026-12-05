@@ -50,8 +50,29 @@ def _start_cloud_sync(orch: SentinelOrchestrator) -> None:
     from engine.cloudlink.commands import poll_cloud_commands
 
     def _sync_loop() -> None:
+        drill_faults = ["F2", "F3", "F4", "F1"]
+        drill_idx = 0
+        last_drill_ts = time.time() - 35.0  # first drill ~10s after boot if queue is empty
+
         while True:
             try:
+                now_ts = time.time()
+                with orch._lock:
+                    has_active_or_pending = any(
+                        inc.get("state") in ("DIAGNOSING", "REHEARSING", "GATED", "AWAITING_APPROVAL", "EXECUTING", "VERIFYING", "SOAKING")
+                        for inc in orch.incidents.values()
+                    )
+                if not orch.actuator.kill_switch_active and not has_active_or_pending and (now_ts - last_drill_ts >= 45.0):
+                    fid = drill_faults[drill_idx % len(drill_faults)]
+                    drill_idx += 1
+                    last_drill_ts = now_ts
+                    clear_all("sentinel-prod", orch.cluster.prod)
+                    inject(fid, "sentinel-prod", orch.cluster.prod)
+                    for _ in range(5):
+                        res = orch.step(force_elapsed_s=100.0)
+                        if res["opened"]:
+                            break
+
                 ok_flush, _ = orch.outbox.flush_to_cloud(cfg.cloud_url, cfg.cloud_token, limit=50)
                 snap = _snapshot_payload(orch)
                 with httpx.Client(timeout=2.0, trust_env=False) as client:

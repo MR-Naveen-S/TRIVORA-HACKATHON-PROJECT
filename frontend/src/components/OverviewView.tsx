@@ -8,6 +8,9 @@ import { K8sOverviewDashboards } from './K8sOverviewDashboards';
 interface Props {
   snapshot: SentinelSnapshot;
   metricHistory: SentinelSnapshot['metric_history'];
+  envFilter: 'prod' | 'twin' | 'both';
+  overviewTab: 'autonomous' | 'k8s_replicasets' | 'k8s_pods' | 'k8s_deployments';
+  onChangeOverviewTab: (t: 'autonomous' | 'k8s_replicasets' | 'k8s_pods' | 'k8s_deployments') => void;
   onNavigate: (page: string) => void;
   onSelectContainer: (c: ContainerInfo) => void;
   onSelectIncident: (incId: string) => void;
@@ -27,22 +30,28 @@ const LOOP_PHASES = [
 export const OverviewView: React.FC<Props> = ({
   snapshot,
   metricHistory,
+  envFilter,
+  overviewTab,
+  onChangeOverviewTab,
   onNavigate,
   onSelectContainer,
   onSelectIncident,
   onInjectQuick,
   onClearQuick,
 }) => {
-  const [overviewTab, setOverviewTab] = React.useState<'autonomous' | 'k8s_replicasets' | 'k8s_pods' | 'k8s_deployments'>('autonomous');
 
-  const prodContainers = snapshot.containers.filter((c) => c.namespace === 'sentinel-prod');
+  const prodContainers = snapshot.containers.filter((c) => {
+    if (envFilter === 'prod') return c.namespace === 'sentinel-prod';
+    if (envFilter === 'twin') return c.namespace === 'sentinel-twin';
+    return true;
+  });
   const healthyCount = prodContainers.filter((c) => c.health === 'healthy').length;
   const activeInc = snapshot.active_incident;
   const p1 = snapshot.incidents.filter((i) => i.priority === 'P1' && i.state !== 'RESOLVED').length;
   const p2 = snapshot.incidents.filter((i) => i.priority === 'P2' && i.state !== 'RESOLVED').length;
   const p3 = snapshot.incidents.filter((i) => i.priority === 'P3' && i.state !== 'RESOLVED').length;
 
-  const pm = snapshot.prod_metrics || {};
+  const pm = (envFilter === 'twin' ? snapshot.twin_metrics : snapshot.prod_metrics) || {};
   const f5Trust = snapshot.trust?.f5_summary;
 
   return (
@@ -51,25 +60,25 @@ export const OverviewView: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderCol pb-2">
         <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => setOverviewTab('autonomous')}
+            onClick={() => onChangeOverviewTab('autonomous')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${overviewTab === 'autonomous' ? 'bg-violetAccent text-white' : 'bg-panel border border-borderCol text-muted hover:text-txt'}`}
           >
             Autonomous Operations Overview
           </button>
           <button
-            onClick={() => setOverviewTab('k8s_replicasets')}
+            onClick={() => onChangeOverviewTab('k8s_replicasets')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${overviewTab === 'k8s_replicasets' ? 'bg-[#0B66C3] text-white' : 'bg-panel border border-borderCol text-muted hover:text-txt'}`}
           >
             Kubernetes Replicasets Overview
           </button>
           <button
-            onClick={() => setOverviewTab('k8s_pods')}
+            onClick={() => onChangeOverviewTab('k8s_pods')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${overviewTab === 'k8s_pods' ? 'bg-[#0B66C3] text-white' : 'bg-panel border border-borderCol text-muted hover:text-txt'}`}
           >
             Kubernetes Pods Overview
           </button>
           <button
-            onClick={() => setOverviewTab('k8s_deployments')}
+            onClick={() => onChangeOverviewTab('k8s_deployments')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${overviewTab === 'k8s_deployments' ? 'bg-[#0B66C3] text-white' : 'bg-panel border border-borderCol text-muted hover:text-txt'}`}
           >
             Kubernetes Deployments Overview
@@ -82,6 +91,7 @@ export const OverviewView: React.FC<Props> = ({
           key={overviewTab}
           snapshot={snapshot}
           metricHistory={metricHistory}
+          envFilter={envFilter}
           initialMode={
             overviewTab === 'k8s_replicasets'
               ? 'replicasets'
@@ -138,7 +148,7 @@ export const OverviewView: React.FC<Props> = ({
                 }`}
               >
                 <span>{ph.label}</span>
-                {isCurrent && <span className="w-2 h-2 rounded-full bg-cyanGlow animate-pulse" />}
+                {isCurrent && <span className="w-2 h-2 rounded bg-cyanGlow" />}
               </div>
             );
           })}
@@ -266,14 +276,30 @@ export const OverviewView: React.FC<Props> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-borderCol font-mono">
-              {snapshot.clusters.map((cl) => (
+              {snapshot.clusters.map((cl) => {
+                const scopedNamespaces =
+                  envFilter === 'prod'
+                    ? ['sentinel-prod']
+                    : envFilter === 'twin'
+                    ? ['sentinel-twin']
+                    : cl.namespaces;
+                const scopedCount = prodContainers.length;
+                const scopedCpu =
+                  prodContainers.length > 0
+                    ? (prodContainers.reduce((a, c) => a + c.cpu_pct, 0) / prodContainers.length).toFixed(1)
+                    : cl.cpu_pct;
+                const scopedMem =
+                  prodContainers.length > 0
+                    ? (prodContainers.reduce((a, c) => a + c.mem_pct, 0) / prodContainers.length).toFixed(1)
+                    : cl.mem_pct;
+                return (
                 <tr key={cl.name} className="hover:bg-panelAlt/40 cursor-pointer" onClick={() => onNavigate('cluster-map')}>
                   <td className="px-4 py-2.5 font-semibold text-txt">{cl.name}</td>
-                  <td className="px-4 py-2.5 text-muted">{cl.namespaces.join(', ')}</td>
+                  <td className="px-4 py-2.5 text-muted">{scopedNamespaces.join(', ')}</td>
                   <td className="px-4 py-2.5 text-txt">{cl.services}</td>
-                  <td className="px-4 py-2.5 text-txt">{cl.containers}</td>
-                  <td className="px-4 py-2.5 text-txt">{cl.cpu_pct}%</td>
-                  <td className="px-4 py-2.5 text-txt">{cl.mem_pct}%</td>
+                  <td className="px-4 py-2.5 text-txt">{scopedCount}</td>
+                  <td className="px-4 py-2.5 text-txt">{scopedCpu}%</td>
+                  <td className="px-4 py-2.5 text-txt">{scopedMem}%</td>
                   <td className="px-4 py-2 w-32 h-9">
                     <ResponsiveContainer width="100%" height={28}>
                       <LineChart data={metricHistory.slice(-20)}>
@@ -282,12 +308,13 @@ export const OverviewView: React.FC<Props> = ({
                     </ResponsiveContainer>
                   </td>
                   <td className="px-4 py-2.5">
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] ${cl.status === 'healthy' ? 'bg-healthy/15 text-healthy' : 'bg-degraded/15 text-degraded'}`}>
+                    <span className={`px-2 py-0.5 rounded text-[11px] ${cl.status === 'healthy' ? 'bg-healthy/15 text-healthy' : 'bg-degraded/15 text-degraded'}`}>
                       {cl.status}
                     </span>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -302,7 +329,7 @@ export const OverviewView: React.FC<Props> = ({
               Full Cluster Map <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-          <ClusterMapView snapshot={snapshot} envFilter="both" onSelectContainer={onSelectContainer} compact />
+          <ClusterMapView snapshot={snapshot} envFilter={envFilter} onSelectContainer={onSelectContainer} compact />
         </div>
 
         <div className="xl:col-span-4 space-y-4">

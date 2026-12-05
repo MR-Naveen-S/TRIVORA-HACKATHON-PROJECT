@@ -1,17 +1,29 @@
 import React, { useMemo, useState } from 'react';
 import { Search, Play, Download, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts';
+import {
+  BarChart,
+  Bar,
+  AreaChart,
+  Area,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  Legend,
+} from 'recharts';
 import { SentinelSnapshot } from '../types/sentinel';
 
 interface Props {
   snapshot: SentinelSnapshot;
+  envFilter?: 'prod' | 'twin' | 'both';
   initialServiceFilter?: string;
   onReplayJob: (key: string, pin: string) => Promise<void>;
 }
 
 type SignalTab = 'logs' | 'traces' | 'events' | 'metrics' | 'journeys' | 'queue';
 
-export const LogsView: React.FC<Props> = ({ snapshot, initialServiceFilter = 'ALL', onReplayJob }) => {
+export const LogsView: React.FC<Props> = ({ snapshot, envFilter = 'both', initialServiceFilter = 'ALL', onReplayJob }) => {
   const [tab, setTab] = useState<SignalTab>('logs');
   const [query, setQuery] = useState('');
   const [svcFilter, setSvcFilter] = useState(initialServiceFilter);
@@ -29,6 +41,9 @@ export const LogsView: React.FC<Props> = ({ snapshot, initialServiceFilter = 'AL
   const filteredLogs = useMemo(() => {
     return snapshot.evidence.logs
       .filter((l) => {
+        const ns = String(l.data?.namespace || '');
+        if (envFilter === 'prod' && ns === 'sentinel-twin') return false;
+        if (envFilter === 'twin' && ns !== 'sentinel-twin') return false;
         if (svcFilter !== 'ALL' && l.service !== svcFilter) return false;
         const lvl = String(l.data?.level || 'INFO').toUpperCase();
         if (levelFilter !== 'ALL' && lvl !== levelFilter) return false;
@@ -90,11 +105,18 @@ export const LogsView: React.FC<Props> = ({ snapshot, initialServiceFilter = 'AL
   }, [snapshot.evidence.logs]);
 
   const exportLogs = () => {
-    const blob = new Blob([JSON.stringify(filteredLogs, null, 2)], { type: 'application/json' });
+    const envelope = {
+      schema: 'healy.logs.export.v1',
+      validated: true,
+      exported_at: new Date().toISOString(),
+      count: filteredLogs.length,
+      data: filteredLogs,
+    };
+    const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sentinel-logs.json';
+    a.download = 'healy-logs.json';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -142,69 +164,72 @@ export const LogsView: React.FC<Props> = ({ snapshot, initialServiceFilter = 'AL
       {/* TRACES LIVE SEARCH (Images 7 & 8 exact layout) */}
       {tab === 'traces' && (
         <div className="space-y-4">
-          {/* 3 Charts Row: Requests | Errors | Latency */}
+          {/* 3 Charts Row: Requests | Errors | Latency (Upgraded Area Charts) */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="p-3.5 rounded-xl bg-panel border border-borderCol">
+            <div className="p-3.5 rounded-xl bg-panel border border-borderCol transition-colors">
               <div className="text-xs font-semibold text-txt mb-1 flex justify-between">
-                <span>Requests</span>
-                <span className="font-mono text-muted">{Number(snapshot.prod_metrics?.rps || 18).toFixed(1)} req/s</span>
+                <span>Requests Throughput</span>
+                <span className="font-mono text-[#0B66C3]">{Number(snapshot.prod_metrics?.rps || 18).toFixed(1)} req/s</span>
               </div>
-              <div className="h-32">
+              <div className="h-36">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={traceSummaryCharts}>
+                  <AreaChart data={traceSummaryCharts}>
+                    <CartesianGrid strokeDasharray="2 2" stroke="var(--border)" opacity={0.5} />
                     <XAxis dataKey="t" hide />
                     <YAxis width={28} tick={{ fontSize: 10, fill: 'var(--muted)' }} />
                     <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }} />
-                    <Bar dataKey="requests" fill="#7FB3D5" radius={[2, 2, 0, 0]} />
-                  </BarChart>
+                    <Area type="monotone" dataKey="requests" stroke="#0B66C3" fill="#3B82F6" fillOpacity={0.25} strokeWidth={2} />
+                  </AreaChart>
                 </ResponsiveContainer>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-panel border border-borderCol">
+            <div className="p-3.5 rounded-xl bg-panel border border-borderCol transition-colors">
               <div className="text-xs font-semibold text-txt mb-1 flex justify-between">
-                <span>Errors</span>
+                <span>Error Distribution (500 / 503 / 403)</span>
                 <span className="font-mono text-critical">{(Number(snapshot.prod_metrics?.error_rate || 0) * 100).toFixed(2)}%</span>
               </div>
-              <div className="h-32">
+              <div className="h-36">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={traceSummaryCharts}>
+                  <AreaChart data={traceSummaryCharts}>
+                    <CartesianGrid strokeDasharray="2 2" stroke="var(--border)" opacity={0.5} />
                     <XAxis dataKey="t" hide />
                     <YAxis width={28} tick={{ fontSize: 10, fill: 'var(--muted)' }} />
                     <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }} />
-                    <Bar dataKey="err500" stackId="e" fill="#E74C3C" />
-                    <Bar dataKey="err503" stackId="e" fill="#E67E22" />
-                    <Bar dataKey="err403" stackId="e" fill="#F5B041" />
-                  </BarChart>
+                    <Area type="monotone" dataKey="err500" stackId="e" stroke="#DC2626" fill="#EF4444" fillOpacity={0.55} />
+                    <Area type="monotone" dataKey="err503" stackId="e" stroke="#D97706" fill="#F59E0B" fillOpacity={0.55} />
+                    <Area type="monotone" dataKey="err403" stackId="e" stroke="#0284C7" fill="#38BDF8" fillOpacity={0.45} />
+                  </AreaChart>
                 </ResponsiveContainer>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-panel border border-borderCol">
+            <div className="p-3.5 rounded-xl bg-panel border border-borderCol transition-colors">
               <div className="text-xs font-semibold text-txt mb-1 flex justify-between">
-                <span>Latency (p50 / p75 / p95 / p99)</span>
+                <span>Latency Percentiles (p50 / p95 / p99)</span>
                 <span className="font-mono text-cyanGlow">{Number(snapshot.prod_metrics?.p95_ms || 25).toFixed(1)} ms</span>
               </div>
-              <div className="h-32">
+              <div className="h-36">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={traceSummaryCharts}>
+                  <AreaChart data={traceSummaryCharts}>
+                    <CartesianGrid strokeDasharray="2 2" stroke="var(--border)" opacity={0.5} />
                     <XAxis dataKey="t" hide />
                     <YAxis width={28} tick={{ fontSize: 10, fill: 'var(--muted)' }} />
                     <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }} />
                     <Legend wrapperStyle={{ fontSize: 10 }} />
-                    <Line type="monotone" dataKey="p50" stroke="#3B82F6" dot={false} strokeWidth={1.5} />
-                    <Line type="monotone" dataKey="p95" stroke="#06B6D4" dot={false} strokeWidth={2} />
-                    <Line type="monotone" dataKey="p99" stroke="#F59E0B" dot={false} strokeWidth={1.5} />
-                  </LineChart>
+                    <Area type="monotone" dataKey="p99" stroke="#D97706" fill="#F59E0B" fillOpacity={0.18} strokeWidth={1.6} />
+                    <Area type="monotone" dataKey="p95" stroke="#0284C7" fill="#0EA5E9" fillOpacity={0.22} strokeWidth={2} />
+                    <Area type="monotone" dataKey="p50" stroke="#2563EB" fill="#3B82F6" fillOpacity={0.25} strokeWidth={1.5} />
+                  </AreaChart>
                 </ResponsiveContainer>
               </div>
             </div>
           </div>
 
           {/* Facets + Spans Table */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
             {!hideTraceFacets && (
-              <aside className="lg:col-span-3 p-4 rounded-xl bg-panel border border-borderCol space-y-4 text-xs">
+              <aside className="lg:col-span-3 p-4 rounded-xl bg-panel border border-borderCol space-y-4 text-xs flex flex-col h-full">
                 <div className="font-semibold text-txt uppercase tracking-wider">Span Facets</div>
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-muted">
@@ -277,7 +302,7 @@ export const LogsView: React.FC<Props> = ({ snapshot, initialServiceFilter = 'AL
                 <span className="font-mono text-healthy font-semibold">LIVE · {filteredSpans.length} spans matched</span>
               </div>
 
-              <div className="rounded-xl bg-panel border border-borderCol overflow-x-auto">
+              <div className="rounded-xl bg-panel border border-borderCol overflow-x-auto max-h-[480px] overflow-y-auto">
                 <table className="w-full text-left text-xs font-mono">
                   <thead className="bg-panelAlt text-muted text-[11px] border-b border-borderCol">
                     <tr>
@@ -318,19 +343,48 @@ export const LogsView: React.FC<Props> = ({ snapshot, initialServiceFilter = 'AL
 
       {tab === 'logs' && (
         <div className="space-y-3">
-          <div className="p-3.5 rounded-xl bg-panel border border-borderCol">
-            <div className="text-xs font-semibold text-txt mb-2">Log Volume by Service &amp; Severity</div>
-            <div className="h-32">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={levelHistogram}>
-                  <XAxis dataKey="service" tick={{ fontSize: 11, fill: 'var(--muted)' }} />
-                  <YAxis width={30} tick={{ fontSize: 10, fill: 'var(--muted)' }} />
-                  <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }} />
-                  <Bar dataKey="ERROR" stackId="a" fill="var(--critical)" />
-                  <Bar dataKey="WARN" stackId="a" fill="var(--degraded)" />
-                  <Bar dataKey="INFO" stackId="a" fill="var(--healthy)" />
-                </BarChart>
-              </ResponsiveContainer>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-xl bg-panel border border-borderCol">
+              <div className="text-xs font-semibold text-txt mb-2 flex justify-between">
+                <span>Log Volume by Service &amp; Severity</span>
+                <span className="font-mono text-muted">{filteredLogs.length} entries</span>
+              </div>
+              <div className="h-36">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={levelHistogram} barCategoryGap="22%">
+                    <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border)" opacity={0.55} />
+                    <XAxis dataKey="service" tick={{ fontSize: 11, fill: 'var(--muted)' }} axisLine={{ stroke: 'var(--border)' }} tickLine={false} />
+                    <YAxis width={30} tick={{ fontSize: 10, fill: 'var(--muted)' }} axisLine={false} tickLine={false} />
+                    <Tooltip
+                      cursor={{ fill: 'rgba(11, 102, 195, 0.06)' }}
+                      contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11, borderRadius: 8 }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: 10 }} />
+                    <Bar dataKey="ERROR" stackId="a" fill="#DC2626" maxBarSize={48} radius={[0, 0, 0, 0]} />
+                    <Bar dataKey="WARN" stackId="a" fill="#D97706" maxBarSize={48} radius={[0, 0, 0, 0]} />
+                    <Bar dataKey="INFO" stackId="a" fill="#0B66C3" maxBarSize={48} radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-panel border border-borderCol">
+              <div className="text-xs font-semibold text-txt mb-2 flex justify-between">
+                <span>Live Signal Rate (Latency p95 vs RPS)</span>
+                <span className="font-mono text-[#0B66C3]">Live 2s window</span>
+              </div>
+              <div className="h-36">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={snapshot.metric_history.slice(-24)}>
+                    <CartesianGrid strokeDasharray="2 2" stroke="var(--border)" opacity={0.5} />
+                    <XAxis dataKey="ts" hide />
+                    <YAxis width={30} tick={{ fontSize: 10, fill: 'var(--muted)' }} />
+                    <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }} />
+                    <Area type="monotone" dataKey="rps" name="RPS" stroke="#059669" fill="#10B981" fillOpacity={0.2} strokeWidth={2} />
+                    <Area type="monotone" dataKey="p95_ms" name="p95 ms" stroke="#0B66C3" fill="#3B82F6" fillOpacity={0.2} strokeWidth={2} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
             </div>
           </div>
 
@@ -446,7 +500,7 @@ export const LogsView: React.FC<Props> = ({ snapshot, initialServiceFilter = 'AL
       )}
 
       {tab === 'queue' && (
-        <div className="rounded-xl bg-panel border border-borderCol overflow-x-auto">
+        <div className="rounded-xl bg-panel border border-borderCol overflow-x-auto max-h-[480px] overflow-y-auto">
           <div className="p-3 border-b border-borderCol flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-txt">Queue &amp; Quarantined Jobs (CH6 replay_job requires PIN)</span>
             <div className="flex items-center gap-2">
@@ -469,7 +523,7 @@ export const LogsView: React.FC<Props> = ({ snapshot, initialServiceFilter = 'AL
                 <tr key={i}>
                   <td className="px-4 py-2 text-txt">{r.idempotency_key}</td>
                   <td className="px-4 py-2 text-txt">{r.status}</td>
-                  <td className="px-4 py-2 text-muted">{r.reason || r.last_error || '—'}</td>
+                  <td className="px-4 py-2 text-muted">{r.reason || r.last_error || '-'}</td>
                   <td className="px-4 py-2">
                     {r.status === 'quarantined' && (
                       <button

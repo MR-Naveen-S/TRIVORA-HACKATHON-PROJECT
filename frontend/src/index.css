@@ -3,14 +3,14 @@
 @tailwind utilities;
 
 :root {
-  --bg: #F3F5FA;
+  --bg: #F8FAFC;
   --panel: #FFFFFF;
-  --panel-alt: #E8ECF6;
-  --border: #CBD3E6;
+  --panel-alt: #F1F5F9;
+  --border: #E2E8F0;
   --text: #0F172A;
   --muted: #475569;
   --code-bg: #F8FAFC;
-  --violet: #6D28D9;
+  --violet: #0B66C3;
   --cyan: #0284C7;
   --healthy: #059669;
   --degraded: #D97706;
@@ -20,19 +20,19 @@
 }
 
 .dark {
-  --bg: #0F1220;
-  --panel: #161A2E;
-  --panel-alt: #1C213B;
-  --border: #252A44;
-  --text: #E6E9F5;
-  --muted: #8A90B2;
-  --code-bg: #0A0C16;
-  --violet: #7C5CFF;
-  --cyan: #37D6F5;
-  --healthy: #2ED47A;
-  --degraded: #FFB020;
-  --critical: #FF4D6A;
-  --twin-badge-bg: rgba(55, 214, 245, 0.14);
+  --bg: #0D1117;
+  --panel: #141923;
+  --panel-alt: #1A2130;
+  --border: #263044;
+  --text: #E6EDF6;
+  --muted: #8B98B0;
+  --code-bg: #0A0E14;
+  --violet: #2563EB;
+  --cyan: #38BDF8;
+  --healthy: #22C55E;
+  --degraded: #F59E0B;
+  --critical: #EF4444;
+  --twin-badge-bg: rgba(56, 189, 248, 0.14);
   --twin-badge-text: #7DD3FC;
 }
 
@@ -41,30 +41,14 @@
 }
 
 body {
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: 'Aeonik', 'Aeonik Regular', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-weight: 400;
   background-color: var(--bg);
   color: var(--text);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
-}
-
-@keyframes pulseRing {
-  0%, 100% {
-    stroke-opacity: 0.95;
-    transform: scale(1);
-  }
-  50% {
-    stroke-opacity: 0.35;
-    transform: scale(1.03);
-  }
-}
-
-.hex-pulse {
-  animation: pulseRing 1.6s ease-in-out infinite;
-  transform-box: fill-box;
-  transform-origin: center;
 }
 
 ::-webkit-scrollbar {

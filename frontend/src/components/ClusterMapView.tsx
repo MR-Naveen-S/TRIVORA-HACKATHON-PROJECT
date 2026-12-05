@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ZoomIn, ZoomOut, Maximize2, ShieldCheck, Eye, Layers, X, Plus, Tag } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize2, Eye, Layers, X, Plus, Tag } from 'lucide-react';
 import { ContainerInfo, SentinelSnapshot } from '../types/sentinel';
 
 interface Props {
@@ -166,7 +166,6 @@ export const ClusterMapView: React.FC<Props> = ({
   const [tagFilter, setTagFilter] = useState('');
   const [zoom, setZoom] = useState(1);
   const [showLabels, setShowLabels] = useState(true);
-  const [showIsolationModal, setShowIsolationModal] = useState(false);
   const [hovered, setHovered] = useState<FleetPod | null>(null);
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 960, h: compact ? 320 : 540 });
@@ -200,53 +199,101 @@ export const ClusterMapView: React.FC<Props> = ({
     return [...base].sort((a, b) => String(a.id).localeCompare(String(b.id)));
   }, [snapshot.inventory?.containers, snapshot.containers]);
 
-  // Deterministic 3,620-pod fleet anchored to live snapshot state
+  // Deterministic 3,620-pod fleet anchored to live snapshot state with random scatter
   const fleetPods: FleetPod[] = useMemo(() => {
     if (baseContainers.length === 0) return [];
     const out: FleetPod[] = new Array(FLEET_TOTAL);
     for (let i = 0; i < FLEET_TOTAL; i++) {
-      const src = baseContainers[i % baseContainers.length] as ContainerInfo & Record<string, any>;
       const r1 = seededHash(i * 13 + 7);
       const r2 = seededHash(i * 29 + 19);
       const r3 = seededHash(i * 47 + 31);
       const r4 = seededHash(i * 71 + 53);
+      const r5 = seededHash(i * 97 + 11);
+
+      const isBase = i < baseContainers.length;
+      const srcIdx = isBase ? i : Math.floor(r1 * baseContainers.length);
+      const src = baseContainers[srcIdx] as ContainerInfo & Record<string, any>;
 
       const isSentinel = src.namespace === 'sentinel-prod' || src.namespace === 'sentinel-twin';
-      const cluster = isSentinel && i < baseContainers.length * 10
+      const cluster = isSentinel && r5 < 0.15
         ? (src.cluster || src.namespace)
         : pickWeightedCluster(r1);
       const namespace = cluster.startsWith('sentinel-')
         ? cluster
-        : NS_POOL[Math.floor(r2 * 4)]; // default, kube-system, payments, storefront
+        : NS_POOL[Math.floor(r2 * 4)];
       const node = src.node || NODE_POOL[Math.floor(r3 * NODE_POOL.length)];
 
-      // Uptime distribution matching reference screenshot (~95% deep navy, ~4.2% fresh light blue, ~0.8% pending/slate)
+      const isLiveProdFault = src.namespace === 'sentinel-prod' && src.health !== 'healthy';
+      let podHealth = isBase || isLiveProdFault ? src.health : 'healthy';
+      let podState = isBase || isLiveProdFault ? src.status : 'running';
+      let pod_status = isBase || isLiveProdFault
+        ? String(src.pod_status || (src.status === 'running' ? 'Running' : src.status))
+        : 'Running';
+
+      // Randomize fleet metrics so every Fill By category has minimal scattered reds (~0.5%) and zero stripes
       let uptime_s = 14400 + Math.floor(r4 * 86400);
-      let pod_status = String(src.pod_status || (src.status === 'running' ? 'Running' : src.status));
-      if (src.health === 'healthy' && src.status === 'running') {
-        if (r4 < 0.008) {
+      let cpu_pct = Number((6 + r2 * 36 + (r5 > 0.96 ? 42 : 0) + (r4 < 0.004 ? 40 : 0)).toFixed(1));
+      let mem_pct = Number((18 + r3 * 30 + (r5 > 0.96 ? 32 : 0) + (r4 < 0.004 ? 32 : 0)).toFixed(1));
+      let restarts = r4 < 0.004 ? 4 : r5 > 0.97 ? 1 : 0;
+      let p95_ms = Number((12 + r2 * 48 + (r5 > 0.96 ? 68 : 0) + (r4 < 0.004 ? 175 : 0)).toFixed(1));
+      let error_rate = r4 < 0.004 ? 0.15 : r5 > 0.97 ? 0.04 : 0.002;
+      let is_root = Boolean(isLiveProdFault && src.is_root_candidate) || r4 < 0.003;
+      let is_downstream = Boolean(isLiveProdFault && src.is_affected_downstream) || (!is_root && r5 > 0.975);
+
+      if (podHealth === 'healthy' && podState === 'running') {
+        if (!isBase && r4 < 0.004) {
+          podHealth = 'unhealthy';
+          podState = 'restarting';
+          pod_status = 'CrashLoopBackOff';
+          uptime_s = 90;
+        } else if (r4 < 0.012) {
           pod_status = 'Pending';
           uptime_s = 12;
-        } else if (r4 < 0.052) {
-          uptime_s = 120 + Math.floor(r3 * 650); // recent restart -> pale cyan hex
+        } else if (r4 < 0.058) {
+          uptime_s = 120 + Math.floor(r3 * 650);
         }
+      }
+
+      if (isBase || isLiveProdFault) {
+        cpu_pct = src.cpu_pct;
+        mem_pct = src.mem_pct;
+        restarts = src.restarts;
+        p95_ms = src.p95_ms;
+        error_rate = src.error_rate;
       }
 
       const suffix = i.toString(36).padStart(4, '0');
       out[i] = {
         ...src,
-        id: i < baseContainers.length ? src.id : `${src.id}-pod-${suffix}`,
-        name: i < baseContainers.length ? src.name : `${src.service}-${suffix}`,
+        id: isBase ? src.id : `${src.id}-pod-${suffix}`,
+        name: isBase ? src.name : `${src.service}-${suffix}`,
         cluster,
         namespace,
         node,
+        health: podHealth,
+        status: podState,
         pod_status,
         uptime_s,
-        cpu_pct: Math.max(1, Math.min(99, Number((src.cpu_pct + (r2 - 0.5) * 8).toFixed(1)))),
-        mem_pct: Math.max(2, Math.min(99, Number((src.mem_pct + (r3 - 0.5) * 6).toFixed(1)))),
+        cpu_pct: Math.max(1, Math.min(99, cpu_pct)),
+        mem_pct: Math.max(2, Math.min(99, mem_pct)),
+        restarts,
+        p95_ms,
+        error_rate,
+        is_root_candidate: is_root,
+        is_affected_downstream: is_downstream,
         _source: src,
         _fleetIdx: i,
       };
+    }
+
+    // Deterministic Fisher-Yates shuffle of visual order so base unhealthy pods scatter randomly instead of grouping at top
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(seededHash(i * 61 + 17) * (i + 1));
+      const tmp = out[i];
+      out[i] = out[j];
+      out[j] = tmp;
+      out[i]._fleetIdx = i;
+      out[j]._fleetIdx = j;
     }
     return out;
   }, [baseContainers]);
@@ -589,7 +636,7 @@ export const ClusterMapView: React.FC<Props> = ({
         ctx.fill();
         ctx.stroke();
 
-        ctx.font = box.level === 1 ? '600 11px Inter, system-ui, sans-serif' : '600 10px Inter, system-ui, sans-serif';
+        ctx.font = box.level === 1 ? '600 11px Aeonik, "Aeonik Regular", sans-serif' : '600 10px Aeonik, "Aeonik Regular", sans-serif';
         ctx.fillStyle = titleCol;
         const maxChars = Math.max(10, Math.floor((box.w - 42) / 6.2));
         const title = box.label.length > maxChars ? `${box.label.slice(0, maxChars - 1)}…` : box.label;
@@ -598,7 +645,7 @@ export const ClusterMapView: React.FC<Props> = ({
         const countText = String(box.count);
         const tw = ctx.measureText(title).width;
         ctx.fillStyle = mutedCol;
-        ctx.font = '500 10px ui-monospace, SFMono-Regular, monospace';
+        ctx.font = '500 10px Aeonik, "Aeonik Regular", sans-serif';
         ctx.fillText(countText, box.x + 16 + tw, box.y + (box.level === 1 ? 18 : 15));
       }
 
@@ -717,6 +764,13 @@ export const ClusterMapView: React.FC<Props> = ({
         { color: '#EF4444', label: 'CrashLoop' },
       ];
     }
+    if (fillBy === 'p95' || fillBy === 'error') {
+      return [
+        { color: '#10B981', label: 'Nominal' },
+        { color: '#F59E0B', label: 'Elevated' },
+        { color: '#EF4444', label: 'Critical' },
+      ];
+    }
     return [
       { color: '#1D4ED8', label: 'Nominal' },
       { color: '#F59E0B', label: 'Elevated' },
@@ -727,23 +781,23 @@ export const ClusterMapView: React.FC<Props> = ({
   return (
     <div className="space-y-3">
       {!compact && (
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)] border border-[var(--border)] rounded-lg px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-panel border border-borderCol rounded-lg px-3 py-2">
           {/* Filter by + Group by chips */}
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[280px]">
-            <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-[var(--bg-muted)] border border-[var(--border)] text-xs">
-              <Tag className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-              <span className="font-semibold text-[var(--text-secondary)]">Filter by</span>
+            <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-panelAlt border border-borderCol text-xs">
+              <Tag className="w-3.5 h-3.5 text-muted" />
+              <span className="font-semibold text-muted">Filter by</span>
               <input
                 type="text"
                 value={tagFilter}
                 onChange={(e) => setTagFilter(e.target.value)}
                 placeholder="service:api or pod_status:pending"
-                className="bg-transparent outline-none text-[var(--text-primary)] placeholder:text-[var(--text-muted)] w-44"
+                className="bg-transparent outline-none text-txt placeholder:text-muted w-44"
               />
               {tagFilter && (
                 <button
                   onClick={() => setTagFilter('')}
-                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  className="text-muted hover:text-txt"
                   title="Clear filter"
                 >
                   <X className="w-3 h-3" />
@@ -752,7 +806,7 @@ export const ClusterMapView: React.FC<Props> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 relative">
-              <span className="text-xs font-semibold text-[var(--text-secondary)]">Group by</span>
+              <span className="text-xs font-semibold text-muted">Group by</span>
               {groupDims.map((dim) => {
                 const label = GROUP_OPTIONS.find((o) => o.key === dim)?.label || dim;
                 return (
@@ -776,18 +830,18 @@ export const ClusterMapView: React.FC<Props> = ({
                 <div className="relative">
                   <button
                     onClick={() => setShowGroupMenu((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-dashed border-[var(--border)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-muted)]"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-dashed border-borderCol text-xs text-muted hover:bg-panelAlt hover:text-txt"
                   >
                     <Plus className="w-3 h-3" />
                     {groupDims.length === 0 ? 'Search by group' : 'Add group'}
                   </button>
                   {showGroupMenu && (
-                    <div className="absolute left-0 top-full mt-1 z-30 w-52 bg-[var(--bg-surface)] border border-[var(--border)] rounded-lg shadow-lg py-1">
+                    <div className="absolute left-0 top-full mt-1 z-30 w-52 bg-panel border border-borderCol rounded-lg shadow-lg py-1">
                       {availableGroupOptions.map((opt) => (
                         <button
                           key={opt.key}
                           onClick={() => addGroupDim(opt.key)}
-                          className="w-full text-left px-3 py-1.5 text-xs text-[var(--text-primary)] hover:bg-blue-600 hover:text-white transition-colors"
+                          className="w-full text-left px-3 py-1.5 text-xs text-txt hover:bg-blue-600 hover:text-white transition-colors"
                         >
                           {opt.label}
                         </button>
@@ -802,11 +856,11 @@ export const ClusterMapView: React.FC<Props> = ({
           {/* Right toolbar controls */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-[var(--text-muted)]">Fill by</span>
+              <span className="text-muted">Fill by</span>
               <select
                 value={fillBy}
                 onChange={(e) => setFillBy(e.target.value as FillBy)}
-                className="px-2 py-1 rounded bg-[var(--bg-muted)] border border-[var(--border)] text-[var(--text-primary)] font-medium outline-none"
+                className="px-2 py-1 rounded bg-panelAlt border border-borderCol text-txt font-medium outline-none"
               >
                 <option value="pod.uptime">pod.uptime</option>
                 <option value="status">pod_status</option>
@@ -819,24 +873,24 @@ export const ClusterMapView: React.FC<Props> = ({
               </select>
             </div>
 
-            <div className="flex items-center border border-[var(--border)] rounded overflow-hidden">
+            <div className="flex items-center border border-borderCol rounded overflow-hidden">
               <button
                 onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
-                className="p-1.5 hover:bg-[var(--bg-muted)] text-[var(--text-secondary)]"
+                className="p-1.5 hover:bg-panelAlt text-muted hover:text-txt"
                 title="Zoom out"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setZoom(1)}
-                className="px-2 py-1 text-[11px] font-mono hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] border-x border-[var(--border)]"
+                className="px-2 py-1 text-[11px] font-mono hover:bg-panelAlt text-txt border-x border-borderCol"
                 title="Reset zoom"
               >
                 {Math.round(zoom * 100)}%
               </button>
               <button
                 onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-                className="p-1.5 hover:bg-[var(--bg-muted)] text-[var(--text-secondary)]"
+                className="p-1.5 hover:bg-panelAlt text-muted hover:text-txt"
                 title="Zoom in"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
@@ -848,43 +902,35 @@ export const ClusterMapView: React.FC<Props> = ({
               className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-xs ${
                 showLabels
                   ? 'border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400'
-                  : 'border-[var(--border)] text-[var(--text-secondary)]'
+                  : 'border-borderCol text-muted hover:text-txt'
               }`}
               title="Toggle labels on zoomed hexes"
             >
               <Eye className="w-3.5 h-3.5" />
               Labels
             </button>
-
-            <button
-              onClick={() => setShowIsolationModal(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-medium hover:bg-emerald-500/20"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Twin Isolation
-            </button>
           </div>
         </div>
       )}
 
       {/* Main Honeycomb Canvas Card */}
-      <div className="relative bg-[var(--bg-surface)] border border-[var(--border)] rounded-lg overflow-hidden">
+      <div className="relative bg-panel border border-borderCol rounded-lg overflow-hidden">
         <div className="px-4 pt-3 pb-1 flex items-baseline justify-between">
           <div className="flex items-baseline gap-2.5">
-            <h2 className={`${compact ? 'text-lg' : 'text-2xl'} font-semibold tracking-tight text-[var(--text-primary)]`}>
+            <h2 className={`${compact ? 'text-lg' : 'text-2xl'} font-semibold tracking-tight text-txt`}>
               Your infrastructure
             </h2>
-            <span className={`${compact ? 'text-lg' : 'text-2xl'} font-light text-[var(--text-muted)]`}>
+            <span className={`${compact ? 'text-lg' : 'text-2xl'} font-light text-muted`}>
               {formatInfraCount(visibleCount)}
             </span>
           </div>
           {!compact && (
-            <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+            <div className="flex items-center gap-2 text-xs text-muted">
               <Layers className="w-3.5 h-3.5" />
               <span>
                 {groupDims.length === 0
                   ? 'Ungrouped fleet'
-                  : `Grouped by ${groupDims.map((d) => GROUP_OPTIONS.find((o) => o.key === d)?.label).join(' → ')}`}
+                  : `Grouped by ${groupDims.map((d) => GROUP_OPTIONS.find((o) => o.key === d)?.label).join(' -> ')}`}
               </span>
             </div>
           )}
@@ -893,7 +939,7 @@ export const ClusterMapView: React.FC<Props> = ({
         {/* Scrollable Canvas Viewport */}
         <div
           ref={containerRef}
-          className={`relative w-full ${compact ? 'h-[320px]' : 'h-[540px]'} overflow-y-auto overflow-x-hidden`}
+          className={`relative w-full ${compact ? 'h-[320px]' : 'h-[580px]'} overflow-y-auto overflow-x-hidden`}
         >
           <canvas
             ref={canvasRef}
@@ -915,22 +961,22 @@ export const ClusterMapView: React.FC<Props> = ({
         </div>
 
         {/* Bottom-left live status */}
-        <div className="px-4 py-1.5 border-t border-[var(--border)] flex items-center justify-between text-[11px] text-[var(--text-muted)] bg-[var(--bg-surface)]">
+        <div className="px-4 py-1.5 border-t border-borderCol flex items-center justify-between text-[11px] text-muted bg-panel">
           <span>Updated &lt; 2 sec ago</span>
           <span>Click any pod hexagon to inspect logs, YAML &amp; traces</span>
         </div>
 
-        {/* Floating Bottom-Right Legend Card (matching Datadog screenshot) */}
-        <div className="absolute right-4 bottom-10 z-10 bg-[var(--bg-surface)]/95 backdrop-blur border border-[var(--border)] rounded-md shadow-md px-3 py-2 min-w-[175px]">
-          <div className="text-[11px] font-semibold text-[var(--text-primary)] mb-1.5 flex items-center justify-between">
+        {/* Floating Bottom-Right Legend Card (solid opaque panel) */}
+        <div className="absolute right-4 bottom-10 z-10 bg-panel border border-borderCol rounded-md shadow-lg px-3.5 py-2.5 min-w-[185px]">
+          <div className="text-[11px] font-semibold text-txt mb-1.5 flex items-center justify-between">
             <span>{fillBy}</span>
-            <Maximize2 className="w-3 h-3 text-[var(--text-muted)]" />
+            <Maximize2 className="w-3 h-3 text-muted" />
           </div>
           <div className="flex items-center justify-between gap-3">
             {legendItems.map((item) => (
               <div key={item.label} className="flex flex-col items-center gap-1">
                 <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: item.color }} />
-                <span className="text-[10px] font-mono text-[var(--text-muted)]">{item.label}</span>
+                <span className="text-[10px] font-mono text-muted">{item.label}</span>
               </div>
             ))}
           </div>
@@ -952,36 +998,6 @@ export const ClusterMapView: React.FC<Props> = ({
             <span>CPU: {hovered.cpu_pct}%</span>
             <span>Mem: {hovered.mem_pct}%</span>
             <span>Restarts: {hovered.restarts}</span>
-          </div>
-        </div>
-      )}
-
-      {/* Twin Isolation Proof Modal */}
-      {showIsolationModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl max-w-lg w-full p-5 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold">
-                <ShieldCheck className="w-5 h-5" />
-                <span>Digital Twin Isolation Verified</span>
-              </div>
-              <button
-                onClick={() => setShowIsolationModal(false)}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              <code>sentinel-twin</code> runs on an isolated network, isolated state volumes, and separate ports from{' '}
-              <code>sentinel-prod</code>. Rehearsal mutations never touch production containers.
-            </p>
-            <div className="grid grid-cols-2 gap-2 text-xs bg-[var(--bg-muted)] p-3 rounded-lg font-mono">
-              <div>Prod NS: sentinel-prod</div>
-              <div>Twin NS: sentinel-twin</div>
-              <div>Network: isolated</div>
-              <div>TFI Gate: G3 enforced</div>
-            </div>
           </div>
         </div>
       )}

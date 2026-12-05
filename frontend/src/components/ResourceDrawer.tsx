@@ -45,8 +45,8 @@ export const ResourceDrawer: React.FC<Props> = ({
       `  labels:`,
       ...Object.entries(k8sLabels).map(([k, v]) => `    ${k}: ${v}`),
       `  annotations:`,
-      `    sentinel.trivora.io/config.seen: "${snapshot.ts || 'live'}"`,
-      `    sentinel.trivora.io/logs: |`,
+      `    healy.ops.io/config.seen: "${snapshot.ts || 'live'}"`,
+      `    healy.ops.io/logs: |`,
       `      [{"source": "${container.service}", "tier": "${container.tier || 'app'}"}]`,
       `spec:`,
       `  nodeName: ${container.node || 'sentinel-node-prod-01'}`,
@@ -343,8 +343,8 @@ export const ResourceDrawer: React.FC<Props> = ({
               </pre>
             </div>
 
-            {/* Right Outline Tree Sidebar (Image 1 & 8 exact highlight) */}
-            <div className="md:col-span-3 p-3 rounded-lg bg-panelAlt/50 border border-borderCol space-y-3 h-fit text-xs font-mono">
+            {/* Right Outline Tree Sidebar (Sticky while scrolling YAML) */}
+            <div className="md:col-span-3 md:sticky md:top-0 md:self-start max-h-[calc(100vh-220px)] overflow-y-auto p-3 rounded-lg bg-panelAlt/50 border border-borderCol space-y-3 h-fit text-xs font-mono">
               {outlineSections.map((sec) => (
                 <div key={sec.group}>
                   <div className="font-bold text-txt mb-1">{sec.group}</div>

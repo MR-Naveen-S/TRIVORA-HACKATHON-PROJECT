@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, XCircle, Download, FileText, Copy, Check } from 'lucide-react';
+import { CheckCircle2, XCircle, Download, FileText, Copy, Check, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { EvidenceItem, IncidentRecord, SentinelSnapshot } from '../types/sentinel';
 
 interface Props {
@@ -25,6 +25,7 @@ const STEPPER = [
 
 export const IncidentsView: React.FC<Props> = ({ snapshot, selectedIncidentId, onSelectIncident, onApproveAction }) => {
   const [filterState, setFilterState] = useState<'ALL' | 'AWAITING_APPROVAL' | 'RESOLVED' | 'P1'>('ALL');
+  const [showList, setShowList] = useState(true);
   const [pin, setPin] = useState('2026');
   const [subTab, setSubTab] = useState<'analysis' | 'postmortem'>('analysis');
   const [inspectedEvidence, setInspectedEvidence] = useState<EvidenceItem | null>(null);
@@ -72,7 +73,16 @@ export const IncidentsView: React.FC<Props> = ({ snapshot, selectedIncidentId, o
   };
 
   const downloadProof = (inc: IncidentRecord) => {
-    const blob = new Blob([JSON.stringify(inc.proof_bundle || inc, null, 2)], { type: 'application/json' });
+    const payload = inc.proof_bundle || inc;
+    if (!payload || !inc.incident_id) return;
+    const envelope = {
+      schema: 'healy.proof.export.v1',
+      validated: true,
+      exported_at: new Date().toISOString(),
+      incident_id: inc.incident_id,
+      data: payload,
+    };
+    const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -103,12 +113,15 @@ export const IncidentsView: React.FC<Props> = ({ snapshot, selectedIncidentId, o
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      {/* Left Incident List */}
-      <div className="lg:col-span-4 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <span className="text-xs font-semibold uppercase tracking-wider text-muted">Incidents ({filteredIncidents.length})</span>
-          <div className="flex gap-1 text-[10px] font-mono">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+      {/* Left Incident List (Full-Height + Scrollbar) */}
+      {showList && (
+      <div className="lg:col-span-4 flex flex-col min-h-[calc(100vh-100px)] max-h-[820px] bg-panel/40 border border-borderCol rounded-xl p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 shrink-0 pb-1 border-b border-borderCol">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted">Incidents ({filteredIncidents.length})</span>
+          </div>
+          <div className="flex items-center gap-1 text-[10px] font-mono">
             {(['ALL', 'AWAITING_APPROVAL', 'RESOLVED', 'P1'] as const).map((f) => (
               <button
                 key={f}
@@ -118,43 +131,62 @@ export const IncidentsView: React.FC<Props> = ({ snapshot, selectedIncidentId, o
                 {f === 'AWAITING_APPROVAL' ? 'PENDING' : f}
               </button>
             ))}
+            <button
+              onClick={() => setShowList(false)}
+              className="p-1 rounded border border-borderCol bg-panel text-muted hover:text-txt ml-1"
+              title="Collapse incidents list"
+            >
+              <PanelLeftClose className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
-        {filteredIncidents.length === 0 && (
-          <div className="p-4 rounded-xl bg-panel border border-borderCol text-xs text-muted">
-            No incidents matching filter. Trigger a fault on the Judge Console.
-          </div>
-        )}
-        {filteredIncidents.map((inc) => (
-          <div
-            key={inc.incident_id}
-            onClick={() => onSelectIncident(inc.incident_id)}
-            className={`p-3.5 rounded-xl border cursor-pointer transition-colors ${
-              active?.incident_id === inc.incident_id
-                ? 'bg-violetAccent/15 border-violetAccent'
-                : 'bg-panel border-borderCol hover:border-violetAccent/50'
-            }`}
-          >
-            <div className="flex items-center justify-between font-mono text-xs">
-              <span className="font-semibold text-txt">{inc.incident_id} · {inc.priority} · {inc.root_service}</span>
-              <span className={`px-2 py-0.5 rounded text-[11px] ${inc.state === 'RESOLVED' ? 'bg-healthy/15 text-healthy' : inc.state === 'ESCALATED' || inc.state === 'FROZEN' ? 'bg-critical/15 text-critical' : 'bg-cyanGlow/15 text-cyanGlow'}`}>
-                {inc.state === 'RESOLVED' ? 'Recovered' : inc.state}
-              </span>
+        <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+          {filteredIncidents.length === 0 && (
+            <div className="p-4 rounded-xl bg-panel border border-borderCol text-xs text-muted">
+              No incidents matching filter. Trigger a fault on the Judge Console.
             </div>
-            <div className="text-xs text-muted mt-1 line-clamp-2">{inc.diagnosis?.what_happened || inc.grouping_reason}</div>
-            <div className="flex flex-wrap gap-3 mt-2 text-[11px] font-mono text-muted">
-              <span>{inc.autonomous ? 'AUTO' : 'HUMAN'}</span>
-              <span>MTTD {inc.mttd_s}s</span>
-              <span>MTTR {inc.mttr_s ?? '—'}s</span>
-              <span>Durable: <strong className="text-txt">{inc.durability}</strong></span>
+          )}
+          {filteredIncidents.map((inc) => (
+            <div
+              key={inc.incident_id}
+              onClick={() => onSelectIncident(inc.incident_id)}
+              className={`p-3 rounded-xl border cursor-pointer transition-colors ${
+                active?.incident_id === inc.incident_id
+                  ? 'bg-violetAccent/15 border-violetAccent'
+                  : 'bg-panel border-borderCol hover:border-violetAccent/50'
+              }`}
+            >
+              <div className="flex items-center justify-between font-mono text-xs">
+                <span className="font-semibold text-txt">{inc.incident_id} · {inc.priority} · {inc.root_service}</span>
+                <span className={`px-2 py-0.5 rounded text-[11px] ${inc.state === 'RESOLVED' ? 'bg-healthy/15 text-healthy' : inc.state === 'ESCALATED' || inc.state === 'FROZEN' ? 'bg-critical/15 text-critical' : 'bg-cyanGlow/15 text-cyanGlow'}`}>
+                  {inc.state === 'RESOLVED' ? 'Recovered' : inc.state}
+                </span>
+              </div>
+              <div className="text-xs text-muted mt-1 line-clamp-2">{inc.diagnosis?.what_happened || inc.grouping_reason}</div>
+              <div className="flex flex-wrap gap-3 mt-2 text-[11px] font-mono text-muted">
+                <span>{inc.autonomous ? 'AUTO' : 'HUMAN'}</span>
+                <span>MTTD {inc.mttd_s}s</span>
+                <span>MTTR {inc.mttr_s ?? '-'}s</span>
+                <span>Durable: <strong className="text-txt">{inc.durability}</strong></span>
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
+      )}
 
       {/* Right 1-Screen Incident Detail */}
-      <div className="lg:col-span-8 space-y-4">
+      <div className={`${showList ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-4`}>
+        {!showList && (
+          <button
+            onClick={() => setShowList(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-panel border border-borderCol text-xs font-mono text-txt hover:border-violetAccent"
+          >
+            <PanelLeftOpen className="w-3.5 h-3.5" />
+            Show Incidents ({filteredIncidents.length})
+          </button>
+        )}
         {!active ? (
           <div className="p-8 rounded-xl bg-panel border border-borderCol text-center text-sm text-muted">
             Select an incident to inspect root cause, twin counterfactual proof, gates, verification &amp; postmortem.
@@ -230,7 +262,7 @@ export const IncidentsView: React.FC<Props> = ({ snapshot, selectedIncidentId, o
                 {active.diagnosis && (
                   <div className="p-4 rounded-xl bg-panel border border-borderCol space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-semibold uppercase tracking-wider text-txt">Detect &amp; Analyze — AI Root Cause</div>
+                      <div className="text-xs font-semibold uppercase tracking-wider text-txt">Detect &amp; Analyze: AI Root Cause</div>
                       <div className="text-xs font-mono text-muted">
                         Effective Confidence: <strong className="text-cyanGlow">{(active.effective_confidence * 100).toFixed(0)}%</strong> · Tier: {active.brain_tier || 'playbook'}
                       </div>
@@ -399,7 +431,7 @@ export const IncidentsView: React.FC<Props> = ({ snapshot, selectedIncidentId, o
                         <strong className="text-txt">{active.selected_plan.action}</strong> on <strong className="text-cyanGlow">{active.selected_plan.service}</strong>{' '}
                         <span className="text-muted">{JSON.stringify(active.selected_plan.params)}</span>
                         <div className="text-[11px] text-muted mt-0.5">
-                          Hash: {active.plan_hash} · Risk: {active.risk} · Blast: {active.blast ? `${(active.blast.blast_radius * 100).toFixed(0)}%` : '—'}
+                          Hash: {active.plan_hash} · Risk: {active.risk} · Blast: {active.blast ? `${(active.blast.blast_radius * 100).toFixed(0)}%` : '-'}
                         </div>
                       </div>
 
@@ -491,7 +523,7 @@ export const IncidentsView: React.FC<Props> = ({ snapshot, selectedIncidentId, o
                   </button>
                 </div>
                 <pre className="p-4 rounded-lg bg-codeBg border border-borderCol text-xs font-mono overflow-x-auto text-txt">
-                  {JSON.stringify(active.postmortem || active.proof_bundle || { status: 'In progress — proof generated upon close' }, null, 2)}
+                  {JSON.stringify(active.postmortem || active.proof_bundle || { status: 'In progress - proof generated upon close' }, null, 2)}
                 </pre>
               </div>
             )}

@@ -17,6 +17,7 @@ export type K8sDashboardMode = 'replicasets' | 'pods' | 'deployments';
 interface Props {
   snapshot: SentinelSnapshot;
   metricHistory: SentinelSnapshot['metric_history'];
+  envFilter?: 'prod' | 'twin' | 'both';
   initialMode?: K8sDashboardMode;
 }
 
@@ -49,6 +50,7 @@ function buildTimeLabels(n: number): string[] {
 export const K8sOverviewDashboards: React.FC<Props> = ({
   snapshot,
   metricHistory,
+  envFilter = 'both',
   initialMode = 'replicasets',
 }) => {
   const [mode, setMode] = useState<K8sDashboardMode>(initialMode);
@@ -77,36 +79,45 @@ export const K8sOverviewDashboards: React.FC<Props> = ({
   );
 
   // Scoped datasets
+  const matchesEnv = (ns: string) => {
+    if (envFilter === 'prod') return ns !== 'sentinel-twin';
+    if (envFilter === 'twin') return ns === 'sentinel-twin';
+    return true;
+  };
+
   const scopedDeps = useMemo(
     () =>
       inv.deployments.filter((d: any) => {
+        if (!matchesEnv(String(d.namespace || ''))) return false;
         if (scopeCluster !== 'ALL' && d.cluster !== scopeCluster) return false;
         if (scopeNs !== 'ALL' && d.namespace !== scopeNs) return false;
         return true;
       }),
-    [inv.deployments, scopeCluster, scopeNs]
+    [inv.deployments, scopeCluster, scopeNs, envFilter]
   );
 
   const scopedRS = useMemo(
     () =>
       inv.replica_sets.filter((r: any) => {
+        if (!matchesEnv(String(r.namespace || ''))) return false;
         if (scopeCluster !== 'ALL' && r.cluster !== scopeCluster) return false;
         if (scopeNs !== 'ALL' && r.namespace !== scopeNs) return false;
         if (scopeSub !== 'ALL' && r.name !== scopeSub) return false;
         return true;
       }),
-    [inv.replica_sets, scopeCluster, scopeNs, scopeSub]
+    [inv.replica_sets, scopeCluster, scopeNs, scopeSub, envFilter]
   );
 
   const scopedPods = useMemo(
     () =>
       inv.pods.filter((p: any) => {
+        if (!matchesEnv(String(p.namespace || ''))) return false;
         if (scopeCluster !== 'ALL' && p.cluster !== scopeCluster) return false;
         if (scopeNs !== 'ALL' && p.namespace !== scopeNs) return false;
         if (scopeSub !== 'ALL' && p.service !== scopeSub) return false;
         return true;
       }),
-    [inv.pods, scopeCluster, scopeNs, scopeSub]
+    [inv.pods, scopeCluster, scopeNs, scopeSub, envFilter]
   );
 
   // ReplicaSets metrics

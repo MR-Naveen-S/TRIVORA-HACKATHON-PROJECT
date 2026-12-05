@@ -5,19 +5,21 @@ import {
   Hexagon,
   AlertOctagon,
   ScrollText,
-  GitBranch,
   ShieldCheck,
   Lock,
   BarChart3,
-  Flame,
   OctagonAlert,
-  Sun,
-  Moon,
   Pause,
   Play,
   Search,
-  Wifi,
-  WifiOff,
+  Sun,
+  Moon,
+  CheckCircle2,
+  XCircle,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Menu,
+  X,
 } from 'lucide-react';
 import { ContainerInfo, SentinelSnapshot } from './types/sentinel';
 import { OverviewView } from './components/OverviewView';
@@ -25,11 +27,9 @@ import { InfraExplorerView } from './components/InfraExplorerView';
 import { ClusterMapView } from './components/ClusterMapView';
 import { IncidentsView } from './components/IncidentsView';
 import { LogsView } from './components/LogsView';
-import { DependenciesView } from './components/DependenciesView';
 import { ApprovalsView } from './components/ApprovalsView';
 import { LedgerView } from './components/LedgerView';
 import { EvalView } from './components/EvalView';
-import { JudgeView } from './components/JudgeView';
 import { ResourceDrawer } from './components/ResourceDrawer';
 
 type PageKey =
@@ -38,11 +38,9 @@ type PageKey =
   | 'cluster-map'
   | 'incidents'
   | 'logs'
-  | 'dependencies'
   | 'approvals'
   | 'ledger'
-  | 'eval'
-  | 'judge';
+  | 'eval';
 
 const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ComponentType<any> }> = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -50,18 +48,15 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ComponentType<
   { key: 'cluster-map', label: 'Cluster Map', icon: Hexagon },
   { key: 'incidents', label: 'Incidents', icon: AlertOctagon },
   { key: 'logs', label: 'Logs & Signals', icon: ScrollText },
-  { key: 'dependencies', label: 'Dependencies', icon: GitBranch },
   { key: 'approvals', label: 'Approvals', icon: ShieldCheck },
   { key: 'ledger', label: 'Proof & Learn', icon: Lock },
   { key: 'eval', label: 'Eval & Scoreboard', icon: BarChart3 },
-  { key: 'judge', label: 'Judge Console', icon: Flame },
 ];
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<SentinelSnapshot | null>(null);
   const [page, setPage] = useState<PageKey>(() => {
     const p = window.location.pathname.replace('/', '');
-    if (p === 'judge') return 'judge';
     if (p === 'cluster-map') return 'cluster-map';
     if (p === 'incidents') return 'incidents';
     return 'overview';
@@ -69,11 +64,40 @@ export default function App() {
   const [envFilter, setEnvFilter] = useState<'prod' | 'twin' | 'both'>('both');
   const [timeRange, setTimeRange] = useState<'15m' | '1h' | '4h' | 'live'>('live');
   const [paused, setPaused] = useState(false);
-  const [dark, setDark] = useState(true);
+  const [dark, setDark] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [selectedContainer, setSelectedContainer] = useState<ContainerInfo | null>(null);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [logsServiceFilter, setLogsServiceFilter] = useState('ALL');
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('healy_sidebar') !== 'closed';
+    } catch {
+      return true;
+    }
+  });
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [overviewTab, setOverviewTab] = useState<'autonomous' | 'k8s_replicasets' | 'k8s_pods' | 'k8s_deployments'>('autonomous');
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const toggleSidebar = () => {
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('healy_sidebar', next ? 'open' : 'closed');
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  };
+
+  const notify = (text: string, type: 'ok' | 'err' = 'ok') => {
+    setToast({ type, text });
+    window.setTimeout(() => {
+      setToast((cur) => (cur?.text === text ? null : cur));
+    }, 3500);
+  };
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -183,54 +207,66 @@ export default function App() {
     });
     if (!r.ok) {
       const err = await r.json().catch(() => ({ detail: 'Command failed' }));
+      notify(err.detail || 'Command failed', 'err');
       throw new Error(err.detail || 'Command failed');
     }
+    notify(`${action.toUpperCase()} submitted for ${incId}`);
     await fetchSnapshot();
   };
 
   const handleEmergencyStop = async () => {
     if (snapshot?.kill_switch) {
       await fetch('/api/stop/reset', { method: 'POST' });
+      notify('Emergency stop reset');
     } else {
       await fetch('/api/stop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin: '2026' }),
       });
+      notify('Emergency stop activated: production mutations halted', 'err');
     }
     await fetchSnapshot();
   };
 
   const handleInject = async (faultId: string) => {
-    await fetch('/api/chaos/inject', {
+    const r = await fetch('/api/chaos/inject', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fault_id: faultId }),
     });
+    if (r.ok) notify(`Fault ${faultId} injected into sentinel-prod`);
+    else notify(`Failed to inject ${faultId}`, 'err');
     await fetchSnapshot();
   };
 
   const handleClear = async () => {
     await fetch('/api/chaos/clear', { method: 'POST' });
+    notify('Active chaos fault cleared');
     await fetchSnapshot();
   };
 
   const handleResetDemo = async () => {
     await fetch('/api/demo/reset', { method: 'POST' });
+    notify('Demo reset to clean baseline');
     await fetchSnapshot();
   };
 
   const handleVerifyLedger = async () => {
     const r = await fetch('/api/ledger/verify', { method: 'POST' });
-    return await r.json();
+    const res = await r.json();
+    notify(res.ok ? `Ledger verified (${res.count || 0} entries intact)` : 'Ledger verification failed', res.ok ? 'ok' : 'err');
+    return res;
   };
 
   const handleUnfreezeChain = async (chain: string, pin: string) => {
-    await fetch('/api/trust/unfreeze', {
+    const r = await fetch('/api/trust/unfreeze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chain, pin }),
     });
+    if (r.ok) notify(`Trust chain ${chain} unfrozen`);
+    else notify(`Failed to unfreeze ${chain}`, 'err');
     await fetchSnapshot();
   };
 
@@ -242,28 +278,109 @@ export default function App() {
     });
     if (!r.ok) {
       const err = await r.json().catch(() => ({ detail: 'Replay rejected' }));
+      notify(err.detail || 'Replay rejected', 'err');
       throw new Error(err.detail || 'Replay rejected');
     }
+    notify(`Job ${key} replayed`);
     await fetchSnapshot();
   };
 
   const pendingCount = snapshot?.incidents.filter((i) => i.state === 'AWAITING_APPROVAL').length || 0;
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-bg text-txt">
-      {/* Left Navigation Rail (Desktop) */}
-      <aside className="hidden md:flex w-16 lg:w-52 transition-all duration-200 bg-panel border-r border-borderCol flex-col py-4 shrink-0 z-30">
-        <div className="px-4 pb-4 mb-2 border-b border-borderCol flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-violetAccent flex items-center justify-center text-white font-bold font-mono shrink-0">
-            S
+    <div className="min-h-screen w-full flex flex-col md:flex-row bg-bg text-txt">
+      {/* Mobile Slide-Over Sidebar */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex">
+          <div className="fixed inset-0 bg-black/50" onClick={() => setMobileMenuOpen(false)} />
+          <aside className="relative w-64 max-w-[80vw] bg-panel border-r border-borderCol flex flex-col py-4 z-10 h-full">
+            <div className="px-4 pb-4 mb-2 border-b border-borderCol flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <svg viewBox="0 0 32 32" className="w-8 h-8 shrink-0" aria-label="Healy Logo">
+                  <rect width="32" height="32" rx="7" fill="#2563EB" />
+                  <path d="M9 9v14M23 9v14M9 16h4l2-4 2 8 2-4h4" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                </svg>
+                <div>
+                  <div className="text-sm font-bold tracking-tight text-txt">HEALY</div>
+                  <div className="text-[10px] text-muted font-mono">Autonomous Ops</div>
+                </div>
+              </div>
+              <button onClick={() => setMobileMenuOpen(false)} className="p-1.5 rounded hover:bg-panelAlt text-muted">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <nav className="flex-1 space-y-1 px-2 overflow-y-auto">
+              {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+                const active = page === key;
+                return (
+                  <button
+                    key={key}
+                    onClick={() => {
+                      setPage(key);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium whitespace-nowrap ${
+                      active ? 'bg-violetAccent text-white' : 'text-muted hover:bg-panelAlt hover:text-txt'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{label}</span>
+                    {key === 'approvals' && pendingCount > 0 && (
+                      <span className="ml-auto px-1.5 py-0.5 rounded bg-critical text-white text-[10px] font-mono">
+                        {pendingCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+        </div>
+      )}
+
+      {/* Left Navigation Rail (Desktop Collapsible & Sticky) */}
+      <aside
+        className={`hidden md:flex md:sticky md:top-0 md:h-screen ${
+          sidebarOpen ? 'w-52' : 'w-16'
+        } transition-all duration-200 bg-panel border-r border-borderCol flex-col py-3 shrink-0 z-30`}
+      >
+        <div className={`px-3 pb-3 mb-2 border-b border-borderCol flex items-center ${sidebarOpen ? 'justify-between' : 'justify-center'}`}>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <svg viewBox="0 0 32 32" className="w-8 h-8 shrink-0" aria-label="Healy Logo">
+              <rect width="32" height="32" rx="7" fill="#2563EB" />
+              <path d="M9 9v14M23 9v14M9 16h4l2-4 2 8 2-4h4" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+            </svg>
+            {sidebarOpen && (
+              <div className="whitespace-nowrap truncate">
+                <div className="text-sm font-bold tracking-tight text-txt">HEALY</div>
+                <div className="text-[10px] text-muted font-mono">Autonomous Ops</div>
+              </div>
+            )}
           </div>
-          <div className="hidden lg:block whitespace-nowrap">
-            <div className="text-sm font-bold tracking-tight text-txt">SENTINEL</div>
-            <div className="text-[10px] text-muted font-mono">TRIVORA 2026</div>
-          </div>
+          {sidebarOpen && (
+            <button
+              onClick={toggleSidebar}
+              className="p-1.5 rounded hover:bg-panelAlt text-muted hover:text-txt"
+              title="Collapse sidebar"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
-        <nav className="flex-1 space-y-1 px-2">
+        {!sidebarOpen && (
+          <div className="px-2 pb-2 flex justify-center">
+            <button
+              onClick={toggleSidebar}
+              className="p-2 rounded hover:bg-panelAlt text-muted hover:text-txt"
+              title="Expand sidebar"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        <nav className="flex-1 space-y-1 px-2 overflow-y-auto">
           {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
             const active = page === key;
             return (
@@ -271,14 +388,14 @@ export default function App() {
                 key={key}
                 onClick={() => setPage(key)}
                 title={label}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap relative ${
+                className={`w-full flex items-center ${sidebarOpen ? 'gap-3 px-3' : 'justify-center px-2'} py-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap relative ${
                   active ? 'bg-violetAccent text-white' : 'text-muted hover:bg-panelAlt hover:text-txt'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="hidden lg:inline">{label}</span>
+                {sidebarOpen && <span>{label}</span>}
                 {key === 'approvals' && pendingCount > 0 && (
-                  <span className="ml-auto px-1.5 py-0.5 rounded-full bg-critical text-white text-[10px] font-mono">
+                  <span className={`${sidebarOpen ? 'ml-auto' : 'absolute top-1 right-1'} px-1.5 py-0.5 rounded bg-critical text-white text-[10px] font-mono`}>
                     {pendingCount}
                   </span>
                 )}
@@ -289,15 +406,25 @@ export default function App() {
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0 pb-16 md:pb-0">
+      <div className="flex-1 flex flex-col min-w-0 w-full">
         {/* Top Bar */}
-        <header className="h-14 px-4 border-b border-borderCol bg-panel flex items-center justify-between gap-3 sticky top-0 z-20">
-          <div className="flex items-center gap-3 flex-1 min-w-0">
+        <header className="h-14 px-3 sm:px-4 border-b border-borderCol bg-panel flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-20">
+          <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="md:hidden p-2 rounded-lg bg-panelAlt border border-borderCol text-txt"
+              aria-label="Open menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
             <div className="flex rounded-lg bg-panelAlt border border-borderCol p-0.5 text-xs font-mono">
               {(['prod', 'twin', 'both'] as const).map((env) => (
                 <button
                   key={env}
-                  onClick={() => setEnvFilter(env)}
+                  onClick={() => {
+                    setEnvFilter(env);
+                    notify(`Environment scope: ${env.toUpperCase()}`);
+                  }}
                   className={`px-2.5 py-1 rounded-md capitalize ${envFilter === env ? 'bg-violetAccent text-white' : 'text-muted hover:text-txt'}`}
                 >
                   {env}
@@ -341,7 +468,10 @@ export default function App() {
               {(['15m', '1h', '4h', 'live'] as const).map((tr) => (
                 <button
                   key={tr}
-                  onClick={() => setTimeRange(tr)}
+                  onClick={() => {
+                    setTimeRange(tr);
+                    notify(`Time window: ${tr.toUpperCase()}`);
+                  }}
                   className={`px-2 py-1 rounded ${timeRange === tr ? 'bg-panel text-txt font-semibold' : 'text-muted hover:text-txt'}`}
                 >
                   {tr}
@@ -350,7 +480,13 @@ export default function App() {
             </div>
 
             <button
-              onClick={() => setPaused((p) => !p)}
+              onClick={() => {
+                setPaused((p) => {
+                  const next = !p;
+                  notify(next ? 'Live stream paused' : 'Live 2s stream resumed');
+                  return next;
+                });
+              }}
               className="px-2.5 py-1.5 rounded-lg bg-panelAlt border border-borderCol text-xs font-mono flex items-center gap-1 text-txt"
               title="Toggle 2s live updates"
             >
@@ -358,19 +494,14 @@ export default function App() {
               <span className="hidden sm:inline">{paused ? 'Paused' : 'Live 2s'}</span>
             </button>
 
-            <span
-              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-semibold flex items-center gap-1.5 border ${
-                snapshot?.edge_online !== false
-                  ? 'bg-healthy/15 border-healthy/40 text-healthy'
-                  : 'bg-critical/20 border-critical text-critical'
-              }`}
-            >
-              {snapshot?.edge_online !== false ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{snapshot?.edge_online !== false ? 'EDGE ONLINE' : 'EDGE OFFLINE'}</span>
-            </span>
-
             <button
-              onClick={() => setDark((d) => !d)}
+              onClick={() => {
+                setDark((d) => {
+                  const next = !d;
+                  notify(next ? 'Dark theme enabled' : 'Light theme enabled');
+                  return next;
+                });
+              }}
               className="p-2 rounded-lg bg-panelAlt border border-borderCol text-txt hover:border-violetAccent"
               title="Toggle dark/light theme"
             >
@@ -393,13 +524,13 @@ export default function App() {
 
         {snapshot?.kill_switch && (
           <div className="px-4 py-2 bg-critical text-white text-xs font-mono flex items-center justify-between">
-            <span>EMERGENCY STOP / KILL SWITCH ACTIVE — Production mutations halted.</span>
+            <span>EMERGENCY STOP / KILL SWITCH ACTIVE - Production mutations halted.</span>
             <button onClick={handleEmergencyStop} className="underline font-bold">Reset Kill Switch</button>
           </div>
         )}
 
         {/* Page Body */}
-        <main className="flex-1 p-4 sm:p-5 overflow-y-auto">
+        <main className="flex-1 w-full p-3 sm:p-4 overflow-y-auto">
           {!snapshot ? (
             <div className="space-y-4 animate-pulse">
               <div className="h-24 rounded-xl bg-panel border border-borderCol" />
@@ -411,6 +542,9 @@ export default function App() {
                 <OverviewView
                   snapshot={snapshot}
                   metricHistory={slicedMetrics}
+                  envFilter={envFilter}
+                  overviewTab={overviewTab}
+                  onChangeOverviewTab={setOverviewTab}
                   onNavigate={(p) => setPage(p as PageKey)}
                   onSelectContainer={setSelectedContainer}
                   onSelectIncident={(id) => {
@@ -426,7 +560,14 @@ export default function App() {
                   snapshot={snapshot}
                   envFilter={envFilter}
                   onSelectContainer={setSelectedContainer}
-                  onNavigateDashboard={(p) => setPage(p as PageKey)}
+                  onNavigateDashboard={(p) => {
+                    if (p.startsWith('overview:')) {
+                      setOverviewTab(p.split(':')[1] as any);
+                      setPage('overview');
+                    } else {
+                      setPage(p as PageKey);
+                    }
+                  }}
                 />
               )}
               {page === 'cluster-map' && (
@@ -447,11 +588,11 @@ export default function App() {
               {page === 'logs' && (
                 <LogsView
                   snapshot={snapshot}
+                  envFilter={envFilter}
                   initialServiceFilter={logsServiceFilter}
                   onReplayJob={handleReplayJob}
                 />
               )}
-              {page === 'dependencies' && <DependenciesView snapshot={snapshot} />}
               {page === 'approvals' && <ApprovalsView snapshot={snapshot} onApproveAction={handleApproveAction} />}
               {page === 'ledger' && (
                 <LedgerView
@@ -461,15 +602,6 @@ export default function App() {
                 />
               )}
               {page === 'eval' && <EvalView snapshot={snapshot} />}
-              {page === 'judge' && (
-                <JudgeView
-                  snapshot={snapshot}
-                  onInject={handleInject}
-                  onClear={handleClear}
-                  onResetDemo={handleResetDemo}
-                  onOpenIncidents={() => setPage('incidents')}
-                />
-              )}
             </>
           )}
         </main>
@@ -506,6 +638,20 @@ export default function App() {
             setPage('logs');
           }}
         />
+      )}
+
+      {/* Action Feedback Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-16 md:bottom-4 right-4 z-50 px-3.5 py-2.5 rounded-lg border shadow-xl text-xs font-mono flex items-center gap-2 ${
+            toast.type === 'err'
+              ? 'bg-panel border-critical text-critical'
+              : 'bg-panel border-healthy text-healthy'
+          }`}
+        >
+          {toast.type === 'err' ? <XCircle className="w-4 h-4 shrink-0" /> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
+          <span className="text-txt">{toast.text}</span>
+        </div>
       )}
     </div>
   );
