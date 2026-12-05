@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, ShieldCheck, ArrowRight, Zap, Flame, Rotat
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, AreaChart, Area } from 'recharts';
 import { ContainerInfo, SentinelSnapshot } from '../types/sentinel';
 import { ClusterMapView } from './ClusterMapView';
+import { K8sOverviewDashboards } from './K8sOverviewDashboards';
 
 interface Props {
   snapshot: SentinelSnapshot;
@@ -32,6 +33,8 @@ export const OverviewView: React.FC<Props> = ({
   onInjectQuick,
   onClearQuick,
 }) => {
+  const [overviewTab, setOverviewTab] = React.useState<'autonomous' | 'k8s_replicasets' | 'k8s_pods' | 'k8s_deployments'>('autonomous');
+
   const prodContainers = snapshot.containers.filter((c) => c.namespace === 'sentinel-prod');
   const healthyCount = prodContainers.filter((c) => c.health === 'healthy').length;
   const activeInc = snapshot.active_incident;
@@ -44,6 +47,51 @@ export const OverviewView: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
+      {/* Sub-view Switcher: Autonomous Loop Overview | K8s Replicasets | K8s Pods | K8s Deployments */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderCol pb-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setOverviewTab('autonomous')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${overviewTab === 'autonomous' ? 'bg-violetAccent text-white' : 'bg-panel border border-borderCol text-muted hover:text-txt'}`}
+          >
+            Autonomous Operations Overview
+          </button>
+          <button
+            onClick={() => setOverviewTab('k8s_replicasets')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${overviewTab === 'k8s_replicasets' ? 'bg-[#0B66C3] text-white' : 'bg-panel border border-borderCol text-muted hover:text-txt'}`}
+          >
+            Kubernetes Replicasets Overview
+          </button>
+          <button
+            onClick={() => setOverviewTab('k8s_pods')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${overviewTab === 'k8s_pods' ? 'bg-[#0B66C3] text-white' : 'bg-panel border border-borderCol text-muted hover:text-txt'}`}
+          >
+            Kubernetes Pods Overview
+          </button>
+          <button
+            onClick={() => setOverviewTab('k8s_deployments')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${overviewTab === 'k8s_deployments' ? 'bg-[#0B66C3] text-white' : 'bg-panel border border-borderCol text-muted hover:text-txt'}`}
+          >
+            Kubernetes Deployments Overview
+          </button>
+        </div>
+      </div>
+
+      {overviewTab !== 'autonomous' ? (
+        <K8sOverviewDashboards
+          key={overviewTab}
+          snapshot={snapshot}
+          metricHistory={metricHistory}
+          initialMode={
+            overviewTab === 'k8s_replicasets'
+              ? 'replicasets'
+              : overviewTab === 'k8s_pods'
+              ? 'pods'
+              : 'deployments'
+          }
+        />
+      ) : (
+        <>
       {/* Phase Pipeline Banner + Quick Action Bar */}
       <div className="p-4 rounded-xl bg-panel border border-borderCol space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -325,6 +373,8 @@ export const OverviewView: React.FC<Props> = ({
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

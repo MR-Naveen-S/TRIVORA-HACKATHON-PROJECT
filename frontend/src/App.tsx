@@ -426,6 +426,7 @@ export default function App() {
                   snapshot={snapshot}
                   envFilter={envFilter}
                   onSelectContainer={setSelectedContainer}
+                  onNavigateDashboard={(p) => setPage(p as PageKey)}
                 />
               )}
               {page === 'cluster-map' && (

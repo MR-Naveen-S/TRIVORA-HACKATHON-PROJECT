@@ -121,6 +121,9 @@ def _build_cloud_snapshot() -> dict[str, Any]:
         "journey": snap.get("journey") or hb.get("journey") or {"ok": False, "step": "waiting", "latency_ms": 0, "error": "Waiting for edge sync", "ts": ""},
         "metric_history": snap.get("metric_history") or [],
         "containers": containers,
+        "inventory": snap.get("inventory") or {
+            "containers": containers, "pods": [], "clusters": [], "deployments": [], "replica_sets": [], "services": [], "nodes": [], "spans": []
+        },
         "warnings": snap.get("warnings") or hb.get("warnings") or [],
         "incidents": incidents,
         "active_incident": snap.get("active_incident") or (incidents[0] if incidents else None),

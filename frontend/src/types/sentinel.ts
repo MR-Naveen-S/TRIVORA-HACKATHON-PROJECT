@@ -280,4 +280,14 @@ export interface SentinelSnapshot {
   };
   brain_calls: Array<Record<string, any>>;
   outbox: { pending: number; dropped_metrics: number };
+  inventory?: {
+    containers: any[];
+    pods: any[];
+    clusters: any[];
+    deployments: any[];
+    replica_sets: any[];
+    services: any[];
+    nodes: any[];
+    spans?: any[];
+  };
 }

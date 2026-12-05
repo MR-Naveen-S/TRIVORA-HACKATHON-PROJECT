@@ -453,6 +453,14 @@ class VictimInstance:
             gw.error_rate = round(sum(c.error_rate for c in api_nodes) / max(1, len(api_nodes)), 4)
             gw.health = "unhealthy" if gw.error_rate > 0.10 else ("degraded" if gw.p95_ms > 130 else "healthy")
 
+            # Emit healthy baseline structured logs so Log Explorer is populated continuously
+            if db_up and api_up and gw.error_rate < 0.05 and len(self._logs) < 40 or int(now) % 2 == 0:
+                tid = uuid.uuid4().hex[:12]
+                self._emit_log("gateway", "INFO", f"GET /orders HTTP 200 latency={gw.p95_ms:.1f}ms upstream=api:8000", trace_id=tid)
+                self._emit_log("api", "INFO", f"POST /orders committed user_id=1 pool={db_pool} rps={gw.rps:.1f}", trace_id=tid)
+                if worker_c.status == "running":
+                    self._emit_log("worker", "INFO", f"Processed batch ok queue_depth={self.get_queue_depth()}", trace_id=tid)
+
             return self.get_metrics()
 
     def run_journey_probe(self) -> dict[str, Any]:

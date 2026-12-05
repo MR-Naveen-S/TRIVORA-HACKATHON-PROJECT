@@ -18,6 +18,7 @@ from chaos.faults import ALL_FAULTS, clear_all, inject
 from engine.config import EVAL_RESULTS_DIR, ROOT_DIR, get_config
 from engine.detect.blast import estimate_blast_radius
 from engine.orchestrator import SentinelOrchestrator
+from engine.telemetry.k8s_inventory import build_k8s_inventory
 
 cfg = get_config()
 app = FastAPI(title="Project Sentinel Edge Console", version="2.0.0")
@@ -165,6 +166,7 @@ def _snapshot_payload(orch: SentinelOrchestrator) -> dict[str, Any]:
             f5_trust = asdict(orch.trust.evaluate(sig_h, ["worker", "restarts", "worker_poison_job"], "quarantine_job", "worker", prod_fp))
 
     ledger_ok, ledger_msg = orch.ledger.verify_chain()
+    k8s_inv = build_k8s_inventory(all_containers, active_inc)
 
     return {
         "mode": "local",
@@ -173,6 +175,7 @@ def _snapshot_payload(orch: SentinelOrchestrator) -> dict[str, Any]:
         "cloud_connected": orch.cloud_connected,
         "kill_switch": orch.actuator.kill_switch_active,
         "timing_profile": orch.cfg.timing_profile_name,
+        "inventory": k8s_inv,
         "clusters": [
             {
                 "name": "sentinel-edge",

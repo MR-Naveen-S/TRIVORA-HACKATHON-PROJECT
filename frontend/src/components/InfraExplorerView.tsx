@@ -1,573 +1,1019 @@
 import React, { useMemo, useState } from 'react';
 import {
-  useReactTable,
-  getCoreRowModel,
-  getSortedRowModel,
-  flexRender,
-  createColumnHelper,
-  SortingState,
-  ColumnDef,
-} from '@tanstack/react-table';
-import { Server, Layers, Box, Tag, ListOrdered, Search, ChevronDown, ChevronRight, Download, Columns } from 'lucide-react';
+  Search,
+  ChevronDown,
+  ChevronRight,
+  SlidersHorizontal,
+  Settings,
+  ExternalLink,
+  X,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Box,
+  Server,
+  Layers,
+  Cpu,
+  Network,
+  GitFork,
+  Activity,
+  MoreVertical,
+  Copy,
+} from 'lucide-react';
+import {
+  ScatterChart,
+  Scatter,
+  XAxis,
+  YAxis,
+  ZAxis,
+  Tooltip,
+  ResponsiveContainer,
+  CartesianGrid,
+  LineChart,
+  Line,
+} from 'recharts';
 import { ContainerInfo, SentinelSnapshot } from '../types/sentinel';
+import { ClusterMapView } from './ClusterMapView';
 
 interface Props {
   snapshot: SentinelSnapshot;
   envFilter: 'prod' | 'twin' | 'both';
   onSelectContainer: (c: ContainerInfo) => void;
+  onNavigateDashboard: (page: string) => void;
 }
 
-type ResourceTab = 'clusters' | 'namespaces' | 'services' | 'containers' | 'images' | 'jobs';
-type GroupBy = 'none' | 'namespace' | 'service' | 'status' | 'image_tag';
+type ResourceKey = 'containers' | 'clusters' | 'pods' | 'deployments' | 'replica_sets' | 'services' | 'nodes';
+type SubTab = 'overview' | 'cluster_map';
 
-const colHelper = createColumnHelper<ContainerInfo>();
+const RESOURCE_MENU: Array<{ key: ResourceKey; label: string; icon: React.ComponentType<any> }> = [
+  { key: 'containers', label: 'Containers', icon: Box },
+  { key: 'clusters', label: 'Clusters', icon: Server },
+  { key: 'pods', label: 'Pods', icon: Layers },
+  { key: 'deployments', label: 'Deployments', icon: GitFork },
+  { key: 'replica_sets', label: 'Replica Sets', icon: Cpu },
+  { key: 'services', label: 'Services', icon: Network },
+  { key: 'nodes', label: 'Nodes', icon: Activity },
+];
 
-export const InfraExplorerView: React.FC<Props> = ({ snapshot, envFilter, onSelectContainer }) => {
-  const [resTab, setResTab] = useState<ResourceTab>('containers');
-  const [search, setSearch] = useState('');
-  const [facetStatus, setFacetStatus] = useState<string>('');
-  const [facetService, setFacetService] = useState<string>('');
-  const [facetNs, setFacetNs] = useState<string>('');
-  const [groupBy, setGroupBy] = useState<GroupBy>('namespace');
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [showNetCols, setShowNetCols] = useState(false);
+function statusPillClass(st: string): string {
+  const s = st.toLowerCase();
+  if (s === 'up' || s === 'running' || s === 'healthy' || s === 'ready') {
+    return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30';
+  }
+  if (s === 'pending' || s === 'degraded' || s === 'restarting') {
+    return 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30';
+  }
+  return 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30';
+}
 
-  const filteredContainers = useMemo(() => {
-    return snapshot.containers.filter((c) => {
-      if (envFilter === 'prod' && c.namespace !== 'sentinel-prod') return false;
-      if (envFilter === 'twin' && c.namespace !== 'sentinel-twin') return false;
-      if (facetStatus && c.status !== facetStatus && c.health !== facetStatus) return false;
-      if (facetService && c.service !== facetService) return false;
-      if (facetNs && c.namespace !== facetNs) return false;
-      if (search.trim()) {
-        const terms = search.trim().toLowerCase().split(/\s+/);
-        const match = terms.every((t) => {
-          if (t.includes(':')) {
-            const [k, v] = t.split(':', 2);
-            if (k === 'service') return c.service.toLowerCase().includes(v);
-            if (k === 'status') return c.status.toLowerCase().includes(v) || c.health.toLowerCase().includes(v);
-            if (k === 'namespace' || k === 'env') return c.namespace.toLowerCase().includes(v);
-            if (k === 'image') return c.image_tag.toLowerCase().includes(v);
-          }
-          return c.name.toLowerCase().includes(t) || c.service.toLowerCase().includes(t) || c.image_tag.toLowerCase().includes(t);
-        });
-        if (!match) return false;
-      }
-      return true;
-    });
-  }, [snapshot.containers, envFilter, facetStatus, facetService, facetNs, search]);
+export const InfraExplorerView: React.FC<Props> = ({
+  snapshot,
+  envFilter,
+  onSelectContainer,
+  onNavigateDashboard,
+}) => {
+  const [resource, setResource] = useState<ResourceKey>('containers');
+  const [subTab, setSubTab] = useState<SubTab>('overview');
+  const [hideControls, setHideControls] = useState(false);
+  const [showSummaryGraphs, setShowSummaryGraphs] = useState(true);
+  const [graphTab, setGraphTab] = useState<'scatter' | 'timeseries'>('scatter');
+  const [xMetric, setXMetric] = useState<'cpu_pct' | 'rps'>('cpu_pct');
+  const [yMetric, setYMetric] = useState<'mem_mb' | 'p95_ms'>('mem_mb');
+  const [xScale, setXScale] = useState<'linear' | 'log'>('linear');
+  const [yScale, setYScale] = useState<'linear' | 'log'>('linear');
 
-  const statusCounts = useMemo(() => {
-    const m: Record<string, number> = {};
-    for (const c of snapshot.containers) m[c.status] = (m[c.status] || 0) + 1;
-    return m;
-  }, [snapshot.containers]);
-
-  const serviceCounts = useMemo(() => {
-    const m: Record<string, number> = {};
-    for (const c of snapshot.containers) m[c.service] = (m[c.service] || 0) + 1;
-    return m;
-  }, [snapshot.containers]);
-
-  const columns = useMemo(() => {
-    const base: ColumnDef<ContainerInfo, any>[] = [
-      colHelper.accessor('name', {
-        header: 'Container / Pod',
-        cell: (info) => (
-          <div className="font-mono text-xs font-semibold text-txt flex items-center gap-2">
-            <span className={`w-2 h-2 rounded-full ${info.row.original.health === 'healthy' ? 'bg-healthy' : info.row.original.health === 'degraded' ? 'bg-degraded' : 'bg-critical'}`} />
-            {info.getValue()}
-          </div>
-        ),
-      }),
-      colHelper.accessor('service', {
-        header: 'Service',
-        cell: (i) => <span className="font-mono text-xs text-muted">{i.getValue()}</span>,
-      }),
-      colHelper.accessor('namespace', {
-        header: 'Namespace',
-        cell: (i) => (
-          <span
-            className="text-[11px] font-mono px-1.5 py-0.5 rounded"
-            style={
-              i.getValue() === 'sentinel-twin'
-                ? { backgroundColor: 'var(--twin-badge-bg)', color: 'var(--twin-badge-text)' }
-                : { backgroundColor: 'rgba(124,92,255,0.14)', color: 'var(--violet)' }
-            }
-          >
-            {i.getValue()}
-          </span>
-        ),
-      }),
-      colHelper.accessor('status', {
-        header: 'Status',
-        cell: (i) => (
-          <span className={`text-xs font-mono ${i.getValue() === 'running' ? 'text-healthy' : i.getValue() === 'restarting' ? 'text-degraded' : 'text-critical'}`}>
-            {i.getValue()}
-          </span>
-        ),
-      }),
-      colHelper.accessor('cpu_pct', {
-        header: 'CPU %',
-        cell: (i) => {
-          const v = i.getValue();
-          return (
-            <div className="w-24">
-              <div className="text-[11px] font-mono tabular-nums text-txt">{v.toFixed(1)}%</div>
-              <div className="h-1.5 rounded bg-panelAlt overflow-hidden mt-0.5">
-                <div className={`h-full ${v > 75 ? 'bg-critical' : v > 45 ? 'bg-degraded' : 'bg-healthy'}`} style={{ width: `${Math.min(100, v)}%` }} />
-              </div>
-            </div>
-          );
-        },
-      }),
-      colHelper.accessor('mem_pct', {
-        header: 'Memory',
-        cell: (i) => {
-          const c = i.row.original;
-          return (
-            <div className="w-28">
-              <div className="flex justify-between text-[11px] font-mono tabular-nums text-txt">
-                <span>{c.mem_mb.toFixed(0)}MB</span>
-                <span className="text-muted">{c.mem_pct}%</span>
-              </div>
-              <div className="h-1.5 rounded bg-panelAlt overflow-hidden mt-0.5">
-                <div className={`h-full ${c.mem_pct > 75 ? 'bg-critical' : c.mem_pct > 50 ? 'bg-degraded' : 'bg-cyanGlow'}`} style={{ width: `${Math.min(100, c.mem_pct)}%` }} />
-              </div>
-            </div>
-          );
-        },
-      }),
-      colHelper.accessor('restarts', {
-        header: 'Restarts',
-        cell: (i) => <span className={`font-mono text-xs tabular-nums ${i.getValue() > 0 ? 'text-degraded font-bold' : 'text-muted'}`}>{i.getValue()}</span>,
-      }),
-      colHelper.accessor('image_tag', {
-        header: 'Image',
-        cell: (i) => <span className="font-mono text-xs text-muted">{i.getValue()}</span>,
-      }),
-      colHelper.accessor('rps', {
-        header: 'RPS',
-        cell: (i) => <span className="font-mono text-xs tabular-nums text-txt">{i.getValue().toFixed(1)}</span>,
-      }),
-      colHelper.accessor('p95_ms', {
-        header: 'p95 ms',
-        cell: (i) => <span className={`font-mono text-xs tabular-nums ${i.getValue() > 150 ? 'text-degraded font-semibold' : 'text-txt'}`}>{i.getValue().toFixed(1)}</span>,
-      }),
-      colHelper.accessor('error_rate', {
-        header: 'Err %',
-        cell: (i) => <span className={`font-mono text-xs tabular-nums ${i.getValue() > 0.05 ? 'text-critical font-semibold' : 'text-txt'}`}>{(i.getValue() * 100).toFixed(2)}%</span>,
-      }),
-      colHelper.accessor('incident_id', {
-        header: 'Incident',
-        cell: (i) =>
-          i.getValue() ? (
-            <span className="px-1.5 py-0.5 rounded bg-cyanGlow/15 text-cyanGlow border border-cyanGlow/40 font-mono text-[11px]">{i.getValue()}</span>
-          ) : (
-            <span className="text-[11px] text-muted">—</span>
-          ),
-      }),
-    ];
-    if (showNetCols) {
-      base.splice(8, 0,
-        colHelper.accessor('net_rx_kbps', {
-          header: 'Net RX',
-          cell: (i) => <span className="font-mono text-xs text-muted">{i.getValue()} KB/s</span>,
-        }),
-        colHelper.accessor('uptime_s', {
-          header: 'Uptime',
-          cell: (i) => <span className="font-mono text-xs text-muted">{i.getValue()}s</span>,
-        })
-      );
-    }
-    return base;
-  }, [showNetCols]);
-
-  const table = useReactTable({
-    data: filteredContainers,
-    columns,
-    state: { sorting },
-    onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
+  const [filterInput, setFilterInput] = useState('');
+  const [tagChips, setTagChips] = useState<string[]>([]);
+  const [groupBy, setGroupBy] = useState<string>('none');
+  const [facetSearch, setFacetSearch] = useState('');
+  const [compactRows, setCompactRows] = useState(false);
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [showNetCols, setShowNetCols] = useState(true);
+  const [rowMenu, setRowMenu] = useState<{ item: Record<string, any>; kind: ResourceKey } | null>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [openFacets, setOpenFacets] = useState<Record<string, boolean>>({
+    status: true,
+    cluster: true,
+    namespace: true,
+    node: false,
+    team: false,
   });
 
-  const groupedRows = useMemo(() => {
-    const rows = table.getRowModel().rows;
-    if (groupBy === 'none') return [['All Containers', rows] as const];
-    const map = new Map<string, typeof rows>();
-    for (const r of rows) {
-      const key = String(r.original[groupBy] ?? 'unknown');
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(r);
-    }
-    return Array.from(map.entries());
-  }, [table.getRowModel().rows, groupBy]);
-
-  const exportCsv = () => {
-    const hdr = 'name,service,namespace,status,health,cpu_pct,mem_mb,restarts,image_tag,rps,p95_ms,error_rate\n';
-    const lines = filteredContainers
-      .map((c) => `${c.name},${c.service},${c.namespace},${c.status},${c.health},${c.cpu_pct},${c.mem_mb},${c.restarts},${c.image_tag},${c.rps},${c.p95_ms},${c.error_rate}`)
-      .join('\n');
-    const blob = new Blob([hdr + lines], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'sentinel-containers.csv';
-    a.click();
-    URL.revokeObjectURL(url);
+  const inv = snapshot.inventory || {
+    containers: snapshot.containers,
+    pods: [],
+    clusters: [],
+    deployments: [],
+    replica_sets: [],
+    services: [],
+    nodes: [],
   };
 
-  const uniqueImages = useMemo(() => {
-    const map = new Map<string, ContainerInfo[]>();
-    for (const c of snapshot.containers) {
-      const key = `sentinel-${c.service}:${c.image_tag}`;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(c);
+  const toggleChip = (chip: string) => {
+    setTagChips((prev) => (prev.includes(chip) ? prev.filter((x) => x !== chip) : [...prev, chip]));
+  };
+
+  const addFilterChipFromInput = () => {
+    const val = filterInput.trim();
+    if (!val) return;
+    if (!tagChips.includes(val)) setTagChips((p) => [...p, val]);
+    setFilterInput('');
+  };
+
+  // Unified tag matcher across all resource rows
+  const matchesTags = (item: Record<string, any>): boolean => {
+    const ns = String(item.namespace || '');
+    if (envFilter === 'prod' && ns === 'sentinel-twin') return false;
+    if (envFilter === 'twin' && ns === 'sentinel-prod') return false;
+
+    const allTerms = [...tagChips, ...(filterInput.trim() ? filterInput.trim().split(/\s+/) : [])];
+    return allTerms.every((term) => {
+      const t = term.toLowerCase();
+      if (t.includes(':')) {
+        const [k, v] = t.split(':', 2);
+        if (k === 'pod_status' || k === 'status') {
+          return String(item.pod_status || item.status || '').toLowerCase().includes(v);
+        }
+        if (k === 'cluster' || k === 'kube_cluster_name') {
+          return String(item.cluster || item.name || '').toLowerCase().includes(v);
+        }
+        if (k === 'namespace' || k === 'env') {
+          return String(item.namespace || '').toLowerCase().includes(v);
+        }
+        if (k === 'service') {
+          return String(item.service || item.name || '').toLowerCase().includes(v);
+        }
+        if (k === 'node' || k === 'host') {
+          return String(item.node || '').toLowerCase().includes(v);
+        }
+        if (k === 'team') {
+          return String(item.k8s_labels?.team || item.labels?.team || item.tier || '').toLowerCase().includes(v);
+        }
+      }
+      return JSON.stringify(item).toLowerCase().includes(t);
+    });
+  };
+
+  const filteredContainers = useMemo(() => inv.containers.filter(matchesTags), [inv.containers, tagChips, filterInput, envFilter]);
+  const filteredPods = useMemo(() => inv.pods.filter(matchesTags), [inv.pods, tagChips, filterInput, envFilter]);
+  const filteredDeployments = useMemo(() => inv.deployments.filter(matchesTags), [inv.deployments, tagChips, filterInput, envFilter]);
+  const filteredClusters = useMemo(() => inv.clusters.filter(matchesTags), [inv.clusters, tagChips, filterInput, envFilter]);
+  const filteredRS = useMemo(() => inv.replica_sets.filter(matchesTags), [inv.replica_sets, tagChips, filterInput, envFilter]);
+  const filteredServices = useMemo(() => inv.services.filter(matchesTags), [inv.services, tagChips, filterInput, envFilter]);
+  const filteredNodes = useMemo(() => inv.nodes.filter(matchesTags), [inv.nodes, tagChips, filterInput, envFilter]);
+
+  const scatterData = useMemo(() => {
+    return filteredContainers.map((c: any) => ({
+      name: c.short_image || c.service,
+      service: c.service,
+      x: Math.max(0.1, Number(c[xMetric] || 1)),
+      y: Math.max(1, Number(c[yMetric] || 1)),
+      z: Number(c.replicas || 1) * 180,
+      status: c.pod_status || 'Running',
+    }));
+  }, [filteredContainers, xMetric, yMetric]);
+
+  const activeRowsCount =
+    resource === 'containers'
+      ? filteredContainers.length
+      : resource === 'pods'
+      ? filteredPods.length
+      : resource === 'deployments'
+      ? filteredDeployments.length
+      : resource === 'clusters'
+      ? filteredClusters.length
+      : resource === 'replica_sets'
+      ? filteredRS.length
+      : resource === 'services'
+      ? filteredServices.length
+      : filteredNodes.length;
+
+  const groupRows = <T extends Record<string, any>>(rows: T[]): Array<[string, T[]]> => {
+    if (groupBy === 'none') return [['All', rows]];
+    const m = new Map<string, T[]>();
+    for (const r of rows) {
+      const k = String(r[groupBy] || r.labels?.[groupBy] || r.k8s_labels?.[groupBy] || 'other');
+      if (!m.has(k)) m.set(k, []);
+      m.get(k)!.push(r);
     }
-    return Array.from(map.entries());
-  }, [snapshot.containers]);
+    return Array.from(m.entries());
+  };
+
+  const facetStatuses = [
+    { label: 'Running', chip: 'pod_status:running', color: 'bg-emerald-500' },
+    { label: 'Pending', chip: 'pod_status:pending', color: 'bg-amber-500' },
+    { label: 'CrashLoopBackOff', chip: 'pod_status:crashloopbackoff', color: 'bg-rose-500' },
+    { label: 'Error', chip: 'pod_status:error', color: 'bg-rose-600' },
+  ];
+
+  const facetClusters = useMemo(
+    () => Array.from(new Set(inv.clusters.map((c: any) => String(c.name)))),
+    [inv.clusters]
+  );
+  const facetNamespaces = useMemo(
+    () => Array.from(new Set(inv.pods.map((p: any) => String(p.namespace || 'default')))),
+    [inv.pods]
+  );
+  const facetNodes = useMemo(
+    () => Array.from(new Set(inv.nodes.map((n: any) => String(n.name)))),
+    [inv.nodes]
+  );
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borderCol pb-2.5">
-        <div className="flex flex-wrap gap-1.5">
-          {([
-            ['clusters', 'Clusters', Server],
-            ['namespaces', 'Namespaces', Layers],
-            ['services', 'Services', Box],
-            ['containers', 'Containers (Pods)', Box],
-            ['images', 'Images', Tag],
-            ['jobs', 'Jobs (Queue)', ListOrdered],
-          ] as const).map(([key, label, Icon]) => (
-            <button
-              key={key}
-              onClick={() => setResTab(key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                resTab === key ? 'bg-violetAccent text-white' : 'bg-panel border border-borderCol text-muted hover:text-txt'
-              }`}
+    <div className="space-y-3">
+      {/* Datadog-style Top Filter by / Group by Bar */}
+      <div className="p-2.5 rounded-xl bg-panel border border-borderCol flex flex-wrap items-center gap-2">
+        <div className="flex items-center flex-wrap gap-1.5 flex-1 min-w-[260px] bg-panelAlt/60 border border-borderCol rounded-lg px-2.5 py-1">
+          <span className="text-[11px] font-semibold text-muted mr-1">Filter by</span>
+          {tagChips.map((chip) => (
+            <span
+              key={chip}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-violetAccent/15 text-violetAccent border border-violetAccent/30 text-[11px] font-mono"
             >
-              <Icon className="w-3.5 h-3.5" /> {label}
-            </button>
+              {chip}
+              <button onClick={() => toggleChip(chip)} className="hover:text-critical" aria-label={`Remove ${chip}`}>
+                <X className="w-3 h-3" />
+              </button>
+            </span>
           ))}
+          <input
+            value={filterInput}
+            onChange={(e) => setFilterInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && addFilterChipFromInput()}
+            placeholder="Filter by tag or label (e.g. service:api, pod_status:crashloopbackoff) — Enter"
+            className="flex-1 min-w-[180px] bg-transparent text-xs font-mono text-txt focus:outline-none py-0.5"
+          />
+          {(tagChips.length > 0 || filterInput) && (
+            <button
+              onClick={() => {
+                setTagChips([]);
+                setFilterInput('');
+              }}
+              className="text-muted hover:text-txt"
+              title="Clear all filters"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => { setSearch('status:restarting'); setResTab('containers'); }}
-            className="text-[11px] font-mono px-2 py-1 rounded bg-panelAlt border border-borderCol text-degraded hover:border-degraded"
+        <div className="flex items-center gap-2 bg-panelAlt/60 border border-borderCol rounded-lg px-2.5 py-1">
+          <span className="text-[11px] font-semibold text-muted">Group by</span>
+          <select
+            value={groupBy}
+            onChange={(e) => setGroupBy(e.target.value)}
+            className="bg-transparent text-xs font-mono text-txt focus:outline-none"
           >
-            Saved: Restarting
-          </button>
-          <button
-            onClick={() => { setSearch('service:api'); setResTab('containers'); }}
-            className="text-[11px] font-mono px-2 py-1 rounded bg-panelAlt border border-borderCol text-cyanGlow hover:border-cyanGlow"
-          >
-            Saved: API Tier
-          </button>
-          <button
-            onClick={exportCsv}
-            className="text-[11px] font-mono px-2 py-1 rounded bg-panelAlt border border-borderCol text-txt hover:border-violetAccent flex items-center gap-1"
-          >
-            <Download className="w-3 h-3" /> CSV
-          </button>
-          <button
-            onClick={() => { setSearch(''); setFacetStatus(''); setFacetService(''); setFacetNs(''); }}
-            className="text-[11px] font-mono px-2 py-1 rounded bg-panelAlt border border-borderCol text-muted hover:text-txt"
-          >
-            Reset Filters
-          </button>
+            <option value="none" className="bg-panel">None (Ungrouped)</option>
+            <option value="namespace" className="bg-panel">namespace</option>
+            <option value="cluster" className="bg-panel">cluster_name</option>
+            <option value="service" className="bg-panel">service</option>
+            <option value="node" className="bg-panel">node</option>
+            <option value="pod_status" className="bg-panel">status</option>
+          </select>
         </div>
       </div>
 
-      {resTab === 'clusters' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {snapshot.clusters.map((cl) => (
-            <div key={cl.name} className="p-5 rounded-xl bg-panel border border-borderCol space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-mono font-semibold text-base text-txt">{cl.name}</span>
-                <span className={`px-2 py-0.5 rounded-full text-xs font-mono ${cl.status === 'healthy' ? 'bg-healthy/15 text-healthy' : 'bg-degraded/15 text-degraded'}`}>
-                  {cl.status}
-                </span>
+      {/* Main Split Body */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Left Resource Selector + Facet Accordions */}
+        {!hideControls && (
+          <aside className="lg:col-span-3 space-y-3">
+            {/* Select a resource (7) */}
+            <div className="rounded-xl bg-panel border border-borderCol overflow-hidden">
+              <div className="px-3.5 py-2 bg-panelAlt border-b border-borderCol text-xs font-semibold text-txt">
+                Select a resource (7)
               </div>
-              <div className="grid grid-cols-3 gap-3 text-xs">
-                <div className="p-2.5 rounded bg-panelAlt"><div className="text-muted">Namespaces</div><div className="text-base font-semibold mt-0.5 text-txt">{cl.namespaces.length}</div></div>
-                <div className="p-2.5 rounded bg-panelAlt"><div className="text-muted">Services</div><div className="text-base font-semibold mt-0.5 text-txt">{cl.services}</div></div>
-                <div className="p-2.5 rounded bg-panelAlt"><div className="text-muted">Containers</div><div className="text-base font-semibold mt-0.5 text-txt">{cl.containers}</div></div>
-                <div className="p-2.5 rounded bg-panelAlt"><div className="text-muted">Avg CPU</div><div className="text-base font-semibold mt-0.5 text-txt">{cl.cpu_pct}%</div></div>
-                <div className="p-2.5 rounded bg-panelAlt"><div className="text-muted">Avg Mem</div><div className="text-base font-semibold mt-0.5 text-txt">{cl.mem_pct}%</div></div>
-                <div className="p-2.5 rounded bg-panelAlt"><div className="text-muted">Restarts</div><div className="text-base font-semibold mt-0.5 text-txt">{cl.restarts}</div></div>
+              <div className="p-1.5 space-y-0.5">
+                {RESOURCE_MENU.map(({ key, label, icon: Icon }) => {
+                  const active = resource === key;
+                  return (
+                    <button
+                      key={key}
+                      onClick={() => setResource(key)}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-[#0B66C3] text-white shadow-sm'
+                          : 'text-txt hover:bg-panelAlt'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          ))}
-        </div>
-      )}
 
-      {resTab === 'namespaces' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {['sentinel-prod', 'sentinel-twin'].map((ns) => {
-            const list = snapshot.containers.filter((c) => c.namespace === ns);
-            const healthy = list.filter((c) => c.health === 'healthy').length;
-            const avgCpu = list.reduce((a, c) => a + c.cpu_pct, 0) / Math.max(1, list.length);
-            const avgMem = list.reduce((a, c) => a + c.mem_pct, 0) / Math.max(1, list.length);
-            return (
-              <div key={ns} className="p-5 rounded-xl bg-panel border border-borderCol space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-base font-bold text-txt">{ns}</span>
-                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-cyanGlow">
-                    {ns === 'sentinel-twin' ? 'Isolated Rehearsal Twin' : 'Authoritative Production'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 gap-3 text-xs font-mono">
-                  <div className="p-3 rounded bg-panelAlt"><div className="text-muted">Healthy</div><div className="text-base font-bold text-healthy mt-1">{healthy}/{list.length}</div></div>
-                  <div className="p-3 rounded bg-panelAlt"><div className="text-muted">Avg CPU</div><div className="text-base font-bold text-txt mt-1">{avgCpu.toFixed(1)}%</div></div>
-                  <div className="p-3 rounded bg-panelAlt"><div className="text-muted">Avg Mem</div><div className="text-base font-bold text-txt mt-1">{avgMem.toFixed(1)}%</div></div>
-                </div>
-                <button
-                  onClick={() => { setFacetNs(ns); setResTab('containers'); }}
-                  className="px-3 py-1.5 rounded-lg bg-violetAccent text-white text-xs font-medium hover:opacity-90"
-                >
-                  Inspect {list.length} Containers in {ns}
-                </button>
+            {/* Facet Accordions */}
+            <div className="rounded-xl bg-panel border border-borderCol overflow-hidden">
+              <div className="px-3.5 py-2 bg-panelAlt border-b border-borderCol flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">Infrastructure Facets</span>
               </div>
-            );
-          })}
-        </div>
-      )}
+              <div className="p-2.5 border-b border-borderCol">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-muted" />
+                  <input
+                    value={facetSearch}
+                    onChange={(e) => setFacetSearch(e.target.value)}
+                    placeholder="Filter facet values..."
+                    className="w-full pl-8 pr-2 py-1 rounded bg-panelAlt border border-borderCol text-xs text-txt"
+                  />
+                </div>
+              </div>
 
-      {resTab === 'services' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {['gateway', 'api', 'db', 'worker'].map((svc) => {
-            const prod = snapshot.containers.filter((c) => c.namespace === 'sentinel-prod' && c.service === svc);
-            const first = prod[0];
-            return (
-              <div key={svc} className="p-4 rounded-xl bg-panel border border-borderCol space-y-2.5">
-                <div className="flex items-center justify-between font-mono">
-                  <span className="text-sm font-bold text-txt uppercase">{svc}</span>
-                  <span className={`text-[11px] px-2 py-0.5 rounded ${first?.health === 'healthy' ? 'bg-healthy/15 text-healthy' : 'bg-degraded/15 text-degraded'}`}>
-                    {first?.health || 'healthy'}
-                  </span>
-                </div>
-                <div className="text-xs font-mono text-muted space-y-1">
-                  <div>Replicas: <strong className="text-txt">{prod.length}</strong></div>
-                  <div>Image Tag: <strong className="text-txt">{first?.image_tag}</strong></div>
-                  <div>p95: <strong className="text-txt">{first?.p95_ms.toFixed(1)} ms</strong></div>
-                  <div>Error Rate: <strong className="text-txt">{((first?.error_rate || 0) * 100).toFixed(2)}%</strong></div>
-                </div>
-                {first && (
+              {/* Status Facet */}
+              <div className="border-b border-borderCol">
+                <div className="px-3 py-2 flex items-center justify-between text-xs font-semibold text-txt">
                   <button
-                    onClick={() => onSelectContainer(first)}
-                    className="w-full py-1.5 rounded bg-panelAlt border border-borderCol text-xs font-medium text-txt hover:border-violetAccent"
+                    onClick={() => setOpenFacets((p) => ({ ...p, status: !p.status }))}
+                    className="flex items-center gap-1"
                   >
-                    Inspect Deployment
+                    {openFacets.status ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    Status
                   </button>
+                  <button onClick={() => setGroupBy('pod_status')} className="text-[11px] text-[#0B66C3] dark:text-cyanGlow hover:underline">
+                    Group
+                  </button>
+                </div>
+                {openFacets.status && (
+                  <div className="px-3 pb-2.5 space-y-1">
+                    {facetStatuses
+                      .filter((s) => s.label.toLowerCase().includes(facetSearch.toLowerCase()))
+                      .map((st) => {
+                        const checked = tagChips.includes(st.chip);
+                        return (
+                          <label key={st.chip} className="flex items-center gap-2 text-xs py-0.5 cursor-pointer hover:bg-panelAlt/60 rounded px-1">
+                            <input type="checkbox" checked={checked} onChange={() => toggleChip(st.chip)} className="rounded" />
+                            <span className={`w-1 h-3.5 rounded-full ${st.color}`} />
+                            <span className="text-txt">{st.label}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
                 )}
               </div>
-            );
-          })}
-        </div>
-      )}
 
-      {resTab === 'images' && (
-        <div className="rounded-xl bg-panel border border-borderCol overflow-x-auto">
-          <table className="w-full text-left text-xs font-mono">
-            <thead className="bg-panelAlt text-muted">
-              <tr>
-                <th className="px-4 py-2.5">Image</th>
-                <th className="px-4 py-2.5">Service</th>
-                <th className="px-4 py-2.5">Active Containers</th>
-                <th className="px-4 py-2.5">Namespaces</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-borderCol">
-              {uniqueImages.map(([img, list]) => (
-                <tr key={img} className="hover:bg-panelAlt/40">
-                  <td className="px-4 py-2.5 font-semibold text-txt">{img}</td>
-                  <td className="px-4 py-2.5 text-muted">{list[0].service}</td>
-                  <td className="px-4 py-2.5 text-txt">{list.length}</td>
-                  <td className="px-4 py-2.5 text-cyanGlow">{Array.from(new Set(list.map((c) => c.namespace))).join(', ')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              {/* Cluster Name Facet */}
+              <div className="border-b border-borderCol">
+                <div className="px-3 py-2 flex items-center justify-between text-xs font-semibold text-txt">
+                  <button
+                    onClick={() => setOpenFacets((p) => ({ ...p, cluster: !p.cluster }))}
+                    className="flex items-center gap-1"
+                  >
+                    {openFacets.cluster ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    Cluster Name
+                  </button>
+                  <button onClick={() => setGroupBy('cluster')} className="text-[11px] text-[#0B66C3] dark:text-cyanGlow hover:underline">
+                    Group
+                  </button>
+                </div>
+                {openFacets.cluster && (
+                  <div className="px-3 pb-2.5 space-y-1">
+                    {facetClusters
+                      .filter((c) => c.toLowerCase().includes(facetSearch.toLowerCase()))
+                      .map((cl) => {
+                        const chip = `cluster:${cl}`;
+                        return (
+                          <label key={cl} className="flex items-center gap-2 text-xs py-0.5 cursor-pointer hover:bg-panelAlt/60 rounded px-1 font-mono">
+                            <input type="checkbox" checked={tagChips.includes(chip)} onChange={() => toggleChip(chip)} />
+                            <span className="text-txt truncate">{cl}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
 
-      {resTab === 'jobs' && (
-        <div className="rounded-xl bg-panel border border-borderCol overflow-hidden">
-          <div className="px-4 py-3 border-b border-borderCol flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-semibold text-txt">Worker Queue &amp; Quarantined Jobs (q_ items)</div>
-            <div className="text-xs font-mono text-muted">
-              Created: {snapshot.prod_metrics?.jobs_created} · Processed: {snapshot.prod_metrics?.jobs_processed} · Quarantined: {snapshot.prod_metrics?.jobs_quarantined} · Pending: {snapshot.prod_metrics?.queue_depth}
-            </div>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-panelAlt text-muted font-mono">
-                <tr>
-                  <th className="px-4 py-2.5">Idempotency Key</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Attempts</th>
-                  <th className="px-4 py-2.5">Reason / Error</th>
-                  <th className="px-4 py-2.5">Timestamp</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-borderCol font-mono">
-                {snapshot.queue_rows.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-panelAlt/40">
-                    <td className="px-4 py-2 text-txt">{row.idempotency_key}</td>
-                    <td className="px-4 py-2">
-                      <span className={`px-1.5 py-0.5 rounded text-[11px] ${row.status === 'processed' ? 'bg-healthy/15 text-healthy' : row.status === 'quarantined' ? 'bg-violetAccent/20 text-violetAccent' : 'bg-critical/15 text-critical'}`}>
-                        {row.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2 text-txt">{row.attempts ?? '—'}</td>
-                    <td className="px-4 py-2 text-muted">{row.reason || row.last_error || '—'}</td>
-                    <td className="px-4 py-2 text-muted">{row.quarantined_at || row.processed_at || row.created_at}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+              {/* Namespace Facet */}
+              <div className="border-b border-borderCol">
+                <div className="px-3 py-2 flex items-center justify-between text-xs font-semibold text-txt">
+                  <button
+                    onClick={() => setOpenFacets((p) => ({ ...p, namespace: !p.namespace }))}
+                    className="flex items-center gap-1"
+                  >
+                    {openFacets.namespace ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    Namespace
+                  </button>
+                  <button onClick={() => setGroupBy('namespace')} className="text-[11px] text-[#0B66C3] dark:text-cyanGlow hover:underline">
+                    Group
+                  </button>
+                </div>
+                {openFacets.namespace && (
+                  <div className="px-3 pb-2.5 space-y-1">
+                    {facetNamespaces.map((ns) => {
+                      const chip = `namespace:${ns}`;
+                      return (
+                        <label key={ns} className="flex items-center gap-2 text-xs py-0.5 cursor-pointer hover:bg-panelAlt/60 rounded px-1 font-mono">
+                          <input type="checkbox" checked={tagChips.includes(chip)} onChange={() => toggleChip(chip)} />
+                          <span className="text-txt">{ns}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
-      {resTab === 'containers' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <aside className="lg:col-span-3 p-4 rounded-xl bg-panel border border-borderCol space-y-4 h-fit">
-            <div className="text-xs font-semibold text-txt uppercase tracking-wider">Facets</div>
-            <div>
-              <div className="text-[11px] font-semibold text-muted mb-1.5">Namespace</div>
-              {['sentinel-prod', 'sentinel-twin'].map((ns) => (
-                <button
-                  key={ns}
-                  onClick={() => setFacetNs(facetNs === ns ? '' : ns)}
-                  className={`w-full flex justify-between items-center px-2 py-1 rounded text-xs font-mono ${facetNs === ns ? 'bg-violetAccent/20 text-txt font-semibold' : 'text-muted hover:text-txt'}`}
-                >
-                  <span>{ns}</span>
-                  <span>{snapshot.containers.filter((c) => c.namespace === ns).length}</span>
-                </button>
-              ))}
-            </div>
-
-            <div>
-              <div className="text-[11px] font-semibold text-muted mb-1.5">Status</div>
-              {Object.entries(statusCounts).map(([st, cnt]) => (
-                <button
-                  key={st}
-                  onClick={() => setFacetStatus(facetStatus === st ? '' : st)}
-                  className={`w-full flex justify-between items-center px-2 py-1 rounded text-xs font-mono ${facetStatus === st ? 'bg-violetAccent/20 text-txt font-semibold' : 'text-muted hover:text-txt'}`}
-                >
-                  <span>{st}</span>
-                  <span>{cnt}</span>
-                </button>
-              ))}
-            </div>
-
-            <div>
-              <div className="text-[11px] font-semibold text-muted mb-1.5">Service</div>
-              {Object.entries(serviceCounts).map(([svc, cnt]) => (
-                <button
-                  key={svc}
-                  onClick={() => setFacetService(facetService === svc ? '' : svc)}
-                  className={`w-full flex justify-between items-center px-2 py-1 rounded text-xs font-mono ${facetService === svc ? 'bg-violetAccent/20 text-txt font-semibold' : 'text-muted hover:text-txt'}`}
-                >
-                  <span>{svc}</span>
-                  <span>{cnt}</span>
-                </button>
-              ))}
+              {/* Node / Host Facet */}
+              <div>
+                <div className="px-3 py-2 flex items-center justify-between text-xs font-semibold text-txt">
+                  <button
+                    onClick={() => setOpenFacets((p) => ({ ...p, node: !p.node }))}
+                    className="flex items-center gap-1"
+                  >
+                    {openFacets.node ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    Node / Host
+                  </button>
+                  <button onClick={() => setGroupBy('node')} className="text-[11px] text-[#0B66C3] dark:text-cyanGlow hover:underline">
+                    Group
+                  </button>
+                </div>
+                {openFacets.node && (
+                  <div className="px-3 pb-2.5 space-y-1">
+                    {facetNodes.map((nd) => {
+                      const chip = `node:${nd}`;
+                      return (
+                        <label key={nd} className="flex items-center gap-2 text-xs py-0.5 cursor-pointer hover:bg-panelAlt/60 rounded px-1 font-mono">
+                          <input type="checkbox" checked={tagChips.includes(chip)} onChange={() => toggleChip(chip)} />
+                          <span className="text-txt truncate">{nd}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </aside>
+        )}
 
-          <div className="lg:col-span-9 space-y-3">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative flex-1 min-w-[220px]">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-muted" />
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Filter with tags: service:api status:restarting namespace:sentinel-prod"
-                  className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-panel border border-borderCol text-xs font-mono text-txt focus:outline-none focus:border-violetAccent"
-                />
+        {/* Right Workspace */}
+        <div className={hideControls ? 'lg:col-span-12 space-y-3' : 'lg:col-span-9 space-y-3'}>
+          {/* Sub-Tabs Overview | Cluster Map + View Dashboard */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderCol pb-1">
+            <div className="flex items-center gap-4">
+              <button
+                onClick={() => setSubTab('overview')}
+                className={`pb-2 text-xs font-semibold border-b-2 transition-colors ${
+                  subTab === 'overview' ? 'border-[#0B66C3] dark:border-cyanGlow text-txt' : 'border-transparent text-muted hover:text-txt'
+                }`}
+              >
+                Overview
+              </button>
+              <button
+                onClick={() => setSubTab('cluster_map')}
+                className={`pb-2 text-xs font-semibold border-b-2 transition-colors ${
+                  subTab === 'cluster_map' ? 'border-[#0B66C3] dark:border-cyanGlow text-txt' : 'border-transparent text-muted hover:text-txt'
+                }`}
+              >
+                Cluster Map
+              </button>
+            </div>
+            <button
+              onClick={() => onNavigateDashboard('overview')}
+              className="px-2.5 py-1 rounded bg-panel border border-borderCol text-xs text-txt hover:border-violetAccent flex items-center gap-1"
+            >
+              View {RESOURCE_MENU.find((r) => r.key === resource)?.label} Dashboard <ExternalLink className="w-3 h-3" />
+            </button>
+          </div>
+
+          {subTab === 'cluster_map' ? (
+            <ClusterMapView snapshot={snapshot} envFilter={envFilter} onSelectContainer={onSelectContainer} />
+          ) : (
+            <>
+              {/* Summary Graphs (Scatter Plot + Timeseries) on Containers */}
+              {resource === 'containers' && (
+                <div className="rounded-xl bg-panel border border-borderCol overflow-hidden">
+                  <div className="px-4 py-2 border-b border-borderCol flex items-center justify-between bg-panelAlt/50">
+                    <button
+                      onClick={() => setShowSummaryGraphs((v) => !v)}
+                      className="text-xs font-semibold text-txt flex items-center gap-1.5"
+                    >
+                      {showSummaryGraphs ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                      Summary Graphs
+                    </button>
+                    {showSummaryGraphs && (
+                      <div className="flex items-center gap-1 bg-panel border border-borderCol rounded-lg p-0.5 text-xs">
+                        <button
+                          onClick={() => setGraphTab('scatter')}
+                          className={`px-2.5 py-0.5 rounded font-medium ${graphTab === 'scatter' ? 'bg-[#0B66C3] text-white' : 'text-muted'}`}
+                        >
+                          Scatter Plot
+                        </button>
+                        <button
+                          onClick={() => setGraphTab('timeseries')}
+                          className={`px-2.5 py-0.5 rounded font-medium ${graphTab === 'timeseries' ? 'bg-[#0B66C3] text-white' : 'text-muted'}`}
+                        >
+                          Timeseries
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {showSummaryGraphs && graphTab === 'scatter' && (
+                    <div className="p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-muted">x-axis</span>
+                          <select value={xMetric} onChange={(e) => setXMetric(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
+                            <option value="cpu_pct">Avg Total CPU %</option>
+                            <option value="rps">Avg RPS</option>
+                          </select>
+                          <select value={xScale} onChange={(e) => setXScale(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
+                            <option value="linear">Linear scale</option>
+                            <option value="log">Log scale</option>
+                          </select>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-muted">y-axis</span>
+                          <select value={yMetric} onChange={(e) => setYMetric(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
+                            <option value="mem_mb">Avg RSS Memory (MB)</option>
+                            <option value="p95_ms">Avg p95 Latency (ms)</option>
+                          </select>
+                          <select value={yScale} onChange={(e) => setYScale(e.target.value as any)} className="px-2 py-0.5 rounded bg-panelAlt border border-borderCol text-txt">
+                            <option value="linear">Linear scale</option>
+                            <option value="log">Log scale</option>
+                          </select>
+                        </div>
+                        <span className="text-muted ml-auto">Showing {scatterData.length} container groups</span>
+                      </div>
+                      <div className="h-52">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <ScatterChart margin={{ top: 8, right: 16, bottom: 8, left: 0 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                            <XAxis
+                              type="number"
+                              dataKey="x"
+                              scale={xScale}
+                              domain={['auto', 'auto']}
+                              name={xMetric === 'cpu_pct' ? 'CPU %' : 'RPS'}
+                              tick={{ fontSize: 10, fill: 'var(--muted)' }}
+                            />
+                            <YAxis
+                              type="number"
+                              dataKey="y"
+                              scale={yScale}
+                              domain={['auto', 'auto']}
+                              name={yMetric === 'mem_mb' ? 'RSS MB' : 'p95 ms'}
+                              tick={{ fontSize: 10, fill: 'var(--muted)' }}
+                            />
+                            <ZAxis type="number" dataKey="z" range={[60, 520]} />
+                            <Tooltip
+                              cursor={{ strokeDasharray: '3 3' }}
+                              contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }}
+                              formatter={(val: any, name: any) => [val, name]}
+                            />
+                            <Scatter data={scatterData} fill="#4A7BB7" fillOpacity={0.72} />
+                          </ScatterChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  )}
+
+                  {showSummaryGraphs && graphTab === 'timeseries' && (
+                    <div className="p-3.5 h-56">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={snapshot.metric_history}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                          <XAxis dataKey="ts" hide />
+                          <YAxis tick={{ fontSize: 10, fill: 'var(--muted)' }} />
+                          <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 11 }} />
+                          <Line type="monotone" dataKey="p95_ms" name="p95 ms" stroke="var(--cyan)" strokeWidth={2} dot={false} />
+                          <Line type="monotone" dataKey="api_mem_mb" name="API Mem MB" stroke="var(--violet)" strokeWidth={2} dot={false} />
+                          <Line type="monotone" dataKey="rps" name="RPS" stroke="var(--healthy)" strokeWidth={2} dot={false} />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Control Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => setHideControls((v) => !v)}
+                    className="px-2.5 py-1 rounded bg-panel border border-borderCol text-txt hover:border-violetAccent flex items-center gap-1.5"
+                  >
+                    {hideControls ? <PanelLeftOpen className="w-3.5 h-3.5" /> : <PanelLeftClose className="w-3.5 h-3.5" />}
+                    {hideControls ? 'Show Controls' : 'Hide Controls'}
+                  </button>
+                  <span className="font-mono text-muted">
+                    Showing 1–{activeRowsCount} of {activeRowsCount} matching {resource.replace('_', ' ')}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 relative">
+                  <button
+                    onClick={() => setCompactRows((v) => !v)}
+                    className="px-2.5 py-1 rounded bg-panel border border-borderCol text-txt hover:border-violetAccent flex items-center gap-1"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" /> {compactRows ? 'Comfortable' : 'Display Options'}
+                  </button>
+                  <button
+                    onClick={() => setShowCustomize((v) => !v)}
+                    className="px-2.5 py-1 rounded bg-panel border border-borderCol text-txt hover:border-violetAccent flex items-center gap-1"
+                  >
+                    <Settings className="w-3.5 h-3.5" /> Customize
+                  </button>
+                  {showCustomize && (
+                    <div className="absolute right-0 top-8 z-30 p-3 rounded-lg bg-panel border border-borderCol shadow-xl w-48 space-y-1.5 text-xs">
+                      <div className="font-semibold text-txt">Columns</div>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" checked={showNetCols} onChange={() => setShowNetCols((v) => !v)} />
+                        <span>Show TX / RX</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" checked={compactRows} onChange={() => setCompactRows((v) => !v)} />
+                        <span>Compact density</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Resource Table */}
+              <div className="rounded-xl bg-panel border border-borderCol overflow-x-auto">
+                {resource === 'containers' && (
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-panelAlt text-muted font-mono text-[11px] border-b border-borderCol">
+                      <tr>
+                        <th className="px-3 py-2.5">NAME</th>
+                        <th className="px-3 py-2.5">CPU %</th>
+                        <th className="px-3 py-2.5">↓ RSS MEMORY</th>
+                        {showNetCols && <th className="px-3 py-2.5">TX</th>}
+                        {showNetCols && <th className="px-3 py-2.5">RX</th>}
+                        <th className="px-3 py-2.5">STATUS</th>
+                        <th className="px-3 py-2.5">STARTED (AGO)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-borderCol font-mono">
+                      {groupRows(filteredContainers).map(([gName, rows]) => (
+                        <React.Fragment key={gName}>
+                          {groupBy !== 'none' && (
+                            <tr
+                              onClick={() => setCollapsedGroups((p) => ({ ...p, [gName]: !p[gName] }))}
+                              className="bg-panelAlt/70 cursor-pointer"
+                            >
+                              <td colSpan={7} className="px-3 py-2 font-semibold text-txt">
+                                {gName} ({rows.length})
+                              </td>
+                            </tr>
+                          )}
+                          {!collapsedGroups[gName] &&
+                            rows.map((c: any) => (
+                              <tr
+                                key={c.id}
+                                onClick={() => onSelectContainer(c)}
+                                className="hover:bg-[#0B66C3]/10 cursor-pointer transition-colors"
+                              >
+                                <td className={`px-3 ${compactRows ? 'py-1.5' : 'py-2.5'} text-txt font-medium`}>
+                                  <div className="flex items-center gap-2">
+                                    <span className="w-2 h-2 rounded-sm bg-[#326CE5] shrink-0" />
+                                    <span className="truncate max-w-[280px]">{c.name}</span>
+                                    {c.incident_id && (
+                                      <span className="px-1.5 py-0.5 rounded bg-cyanGlow/15 text-cyanGlow text-[10px]">
+                                        {c.incident_id}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2 w-28">
+                                  <div className="text-[11px] text-txt">{Number(c.cpu_pct).toFixed(1)}%</div>
+                                  <div className="h-1 rounded bg-panelAlt overflow-hidden mt-0.5">
+                                    <div className="h-full bg-[#3B82F6]" style={{ width: `${Math.min(100, c.cpu_pct)}%` }} />
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2 w-32">
+                                  <div className="text-[11px] text-txt">{Number(c.mem_mb).toFixed(0)} MB</div>
+                                  <div className="h-1 rounded bg-panelAlt overflow-hidden mt-0.5">
+                                    <div className="h-full bg-[#0EA5E9]" style={{ width: `${Math.min(100, c.mem_pct)}%` }} />
+                                  </div>
+                                </td>
+                                {showNetCols && <td className="px-3 py-2 text-muted">{c.tx_kbps} KB</td>}
+                                {showNetCols && <td className="px-3 py-2 text-muted">{c.rx_kbps} KB</td>}
+                                <td className="px-3 py-2">
+                                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${statusPillClass(c.pod_status === 'Running' ? 'UP' : c.pod_status)}`}>
+                                    {c.pod_status === 'Running' ? 'UP' : c.pod_status}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2 text-muted">{c.age}</td>
+                              </tr>
+                            ))}
+                        </React.Fragment>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {resource === 'pods' && (
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-panelAlt text-muted font-mono text-[11px] border-b border-borderCol">
+                      <tr>
+                        <th className="px-3 py-2.5">POD NAME</th>
+                        <th className="px-3 py-2.5">STATUS</th>
+                        <th className="px-3 py-2.5">READY</th>
+                        <th className="px-3 py-2.5">RESTARTS</th>
+                        <th className="px-3 py-2.5">AGE</th>
+                        <th className="px-3 py-2.5">KUBERNETES LABELS</th>
+                        <th className="px-2 py-2.5 w-8"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-borderCol font-mono">
+                      {filteredPods.map((p: any) => (
+                        <tr
+                          key={p.pod_name}
+                          onClick={() => onSelectContainer(p.container)}
+                          className="hover:bg-[#0B66C3]/10 cursor-pointer"
+                        >
+                          <td className="px-3 py-2.5 font-medium text-txt">{p.pod_name}</td>
+                          <td className="px-3 py-2.5">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${statusPillClass(p.status)}`}>
+                              {p.status}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-txt">{p.ready}</td>
+                          <td className={`px-3 py-2.5 ${p.restarts > 0 ? 'text-critical font-bold' : 'text-txt'}`}>{p.restarts}</td>
+                          <td className="px-3 py-2.5 text-muted">{p.age}</td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex flex-wrap gap-1">
+                              {Object.entries(p.labels || {}).slice(0, 3).map(([k, v]) => (
+                                <span key={k} className="px-1.5 py-0.5 rounded bg-[#326CE5]/12 text-[#1D4ED8] dark:text-sky-300 text-[10px]">
+                                  {k}:{String(v)}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="px-2 py-2.5" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              onClick={() => setRowMenu({ item: p, kind: 'pods' })}
+                              className="p-1 rounded hover:bg-panelAlt text-muted hover:text-txt"
+                              title="View related & actions"
+                            >
+                              <MoreVertical className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {resource === 'clusters' && (
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-panelAlt text-muted font-mono text-[11px] border-b border-borderCol">
+                      <tr>
+                        <th className="px-3 py-2.5">CLUSTER NAME</th>
+                        <th className="px-3 py-2.5">AGE</th>
+                        <th className="px-3 py-2.5">VERSIONS</th>
+                        <th className="px-3 py-2.5">NODE COUNT</th>
+                        <th className="px-3 py-2.5">CPU CAPACITY</th>
+                        <th className="px-3 py-2.5">CPU USAGE</th>
+                        <th className="px-3 py-2.5">MEMORY USAGE</th>
+                        <th className="px-3 py-2.5">PODS</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-borderCol font-mono">
+                      {filteredClusters.map((cl: any) => (
+                        <tr key={cl.name} onClick={() => { setTagChips([`cluster:${cl.name}`]); setResource('pods'); }} className="hover:bg-[#0B66C3]/10 cursor-pointer">
+                          <td className="px-3 py-2.5 font-semibold text-txt">{cl.name}</td>
+                          <td className="px-3 py-2.5 text-muted">{cl.age}</td>
+                          <td className="px-3 py-2.5 text-txt">{cl.version}</td>
+                          <td className="px-3 py-2.5 text-txt">{cl.node_count}</td>
+                          <td className="px-3 py-2.5 text-txt">{cl.cpu_capacity}</td>
+                          <td className="px-3 py-2.5 w-28">
+                            <div className="text-[11px] text-txt">{cl.cpu_usage_pct}%</div>
+                            <div className="h-1 rounded bg-panelAlt mt-0.5"><div className="h-full bg-[#3B82F6]" style={{ width: `${Math.min(100, cl.cpu_usage_pct)}%` }} /></div>
+                          </td>
+                          <td className="px-3 py-2.5 w-32">
+                            <div className="text-[11px] text-txt">{cl.mem_usage_pct}%</div>
+                            <div className="h-1 rounded bg-panelAlt mt-0.5"><div className="h-full bg-[#0EA5E9]" style={{ width: `${Math.min(100, cl.mem_usage_pct)}%` }} /></div>
+                          </td>
+                          <td className="px-3 py-2.5 text-txt">{cl.pods_count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {resource === 'deployments' && (
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-panelAlt text-muted font-mono text-[11px] border-b border-borderCol">
+                      <tr>
+                        <th className="px-3 py-2.5">↑ DEPLOYMENT NAME</th>
+                        <th className="px-3 py-2.5">CURRENT / DESIRED</th>
+                        <th className="px-3 py-2.5">UP TO DATE</th>
+                        <th className="px-3 py-2.5">AVAILABLE</th>
+                        <th className="px-3 py-2.5">AGE</th>
+                        <th className="px-3 py-2.5">KUBERNETES LABELS</th>
+                        <th className="px-2 py-2.5 w-8"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-borderCol font-mono">
+                      {filteredDeployments.map((d: any) => (
+                        <tr
+                          key={d.name}
+                          onClick={() => onSelectContainer({ ...d, id: d.name, drawer_kind: 'deployment', k8s_labels: d.labels, status: d.unavailable > 0 ? 'degraded' : 'running', health: d.unavailable > 0 ? 'degraded' : 'healthy', restarts: 0, cpu_pct: 18, mem_mb: 128 })}
+                          className="hover:bg-[#0B66C3]/10 cursor-pointer"
+                        >
+                          <td className="px-3 py-2.5 font-semibold text-txt">{d.name}</td>
+                          <td className="px-3 py-2.5 text-txt">{d.current_desired}</td>
+                          <td className="px-3 py-2.5 text-txt">{d.up_to_date}</td>
+                          <td className="px-3 py-2.5 text-healthy font-semibold">{d.available}</td>
+                          <td className="px-3 py-2.5 text-muted">{d.age}</td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex flex-wrap gap-1">
+                              {Object.entries(d.labels || {}).slice(0, 3).map(([k, v]) => (
+                                <span key={k} className="px-1.5 py-0.5 rounded bg-[#326CE5]/12 text-[#1D4ED8] dark:text-sky-300 text-[10px]">
+                                  {k}:{String(v)}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="px-2 py-2.5" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              onClick={() => setRowMenu({ item: d, kind: 'deployments' })}
+                              className="p-1 rounded hover:bg-panelAlt text-muted hover:text-txt"
+                              title="View related & actions"
+                            >
+                              <MoreVertical className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {resource === 'replica_sets' && (
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-panelAlt text-muted font-mono text-[11px] border-b border-borderCol">
+                      <tr>
+                        <th className="px-3 py-2.5">REPLICA SET</th>
+                        <th className="px-3 py-2.5">DEPLOYMENT</th>
+                        <th className="px-3 py-2.5">DESIRED</th>
+                        <th className="px-3 py-2.5">CURRENT</th>
+                        <th className="px-3 py-2.5">READY</th>
+                        <th className="px-3 py-2.5">AGE</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-borderCol font-mono">
+                      {filteredRS.map((rs: any) => (
+                        <tr key={rs.name} className="hover:bg-[#0B66C3]/10">
+                          <td className="px-3 py-2.5 font-semibold text-txt">{rs.name}</td>
+                          <td className="px-3 py-2.5 text-muted">{rs.deployment}</td>
+                          <td className="px-3 py-2.5 text-txt">{rs.desired}</td>
+                          <td className="px-3 py-2.5 text-txt">{rs.current}</td>
+                          <td className="px-3 py-2.5 text-healthy">{rs.ready}</td>
+                          <td className="px-3 py-2.5 text-muted">{rs.age}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {resource === 'services' && (
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-panelAlt text-muted font-mono text-[11px] border-b border-borderCol">
+                      <tr>
+                        <th className="px-3 py-2.5">SERVICE NAME</th>
+                        <th className="px-3 py-2.5">NAMESPACE</th>
+                        <th className="px-3 py-2.5">TYPE</th>
+                        <th className="px-3 py-2.5">CLUSTER IP</th>
+                        <th className="px-3 py-2.5">PORTS</th>
+                        <th className="px-3 py-2.5">ENDPOINTS</th>
+                        <th className="px-3 py-2.5">AGE</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-borderCol font-mono">
+                      {filteredServices.map((s: any, idx: number) => (
+                        <tr key={`${s.namespace}-${s.name}-${idx}`} onClick={() => { setTagChips([`service:${s.name}`]); setResource('pods'); }} className="hover:bg-[#0B66C3]/10 cursor-pointer">
+                          <td className="px-3 py-2.5 font-semibold text-txt">{s.name}</td>
+                          <td className="px-3 py-2.5 text-muted">{s.namespace}</td>
+                          <td className="px-3 py-2.5 text-txt">{s.type}</td>
+                          <td className="px-3 py-2.5 text-cyanGlow">{s.cluster_ip}</td>
+                          <td className="px-3 py-2.5 text-txt">{s.ports}</td>
+                          <td className="px-3 py-2.5 text-healthy">{s.endpoints}</td>
+                          <td className="px-3 py-2.5 text-muted">{s.age}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {resource === 'nodes' && (
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-panelAlt text-muted font-mono text-[11px] border-b border-borderCol">
+                      <tr>
+                        <th className="px-3 py-2.5">NODE NAME</th>
+                        <th className="px-3 py-2.5">CLUSTER</th>
+                        <th className="px-3 py-2.5">ZONE</th>
+                        <th className="px-3 py-2.5">STATUS</th>
+                        <th className="px-3 py-2.5">PODS</th>
+                        <th className="px-3 py-2.5">CPU %</th>
+                        <th className="px-3 py-2.5">MEM %</th>
+                        <th className="px-3 py-2.5">KUBELET</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-borderCol font-mono">
+                      {filteredNodes.map((n: any) => (
+                        <tr key={n.name} onClick={() => { setTagChips([`node:${n.name}`]); setResource('pods'); }} className="hover:bg-[#0B66C3]/10 cursor-pointer">
+                          <td className="px-3 py-2.5 font-semibold text-txt">{n.name}</td>
+                          <td className="px-3 py-2.5 text-muted">{n.cluster}</td>
+                          <td className="px-3 py-2.5 text-muted">{n.zone}</td>
+                          <td className="px-3 py-2.5"><span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${statusPillClass('running')}`}>{n.status}</span></td>
+                          <td className="px-3 py-2.5 text-txt">{n.pods}</td>
+                          <td className="px-3 py-2.5 text-txt">{n.cpu_pct}%</td>
+                          <td className="px-3 py-2.5 text-txt">{n.mem_pct}%</td>
+                          <td className="px-3 py-2.5 text-muted">{n.kubelet}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Row Context Menu Modal (Image 3: View related + Other actions) */}
+      {rowMenu && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
+          onClick={() => setRowMenu(null)}
+        >
+          <div
+            className="w-72 rounded-xl bg-panel border border-borderCol shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-3.5 py-2.5 border-b border-borderCol flex items-center justify-between bg-panelAlt/70">
+              <div>
+                <div className="text-[10px] font-mono text-muted uppercase">{rowMenu.kind.slice(0, -1)}</div>
+                <div className="font-mono font-semibold text-txt truncate max-w-[200px]">{rowMenu.item.pod_name || rowMenu.item.name}</div>
               </div>
               <button
-                onClick={() => setShowNetCols((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono flex items-center gap-1 ${showNetCols ? 'bg-violetAccent/15 border-violetAccent text-txt' : 'bg-panel border-borderCol text-muted'}`}
+                onClick={() => {
+                  navigator.clipboard?.writeText(rowMenu.item.pod_name || rowMenu.item.name || '').catch(() => {});
+                  setRowMenu(null);
+                }}
+                className="p-1.5 rounded hover:bg-panel text-muted hover:text-txt"
+                title="Copy name"
               >
-                <Columns className="w-3.5 h-3.5" /> +Net/Uptime
+                <Copy className="w-3.5 h-3.5" />
               </button>
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-muted">Group</span>
-                <select
-                  value={groupBy}
-                  onChange={(e) => setGroupBy(e.target.value as GroupBy)}
-                  className="px-2.5 py-1.5 rounded-lg bg-panel border border-borderCol text-xs text-txt"
-                >
-                  <option value="none">None</option>
-                  <option value="namespace">Namespace</option>
-                  <option value="service">Service</option>
-                  <option value="status">Status</option>
-                  <option value="image_tag">Image tag</option>
-                </select>
-              </div>
             </div>
-
-            <div className="rounded-xl bg-panel border border-borderCol overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead className="bg-panelAlt border-b border-borderCol sticky top-0 text-[11px] font-semibold text-muted uppercase">
-                  {table.getHeaderGroups().map((hg) => (
-                    <tr key={hg.id}>
-                      {hg.headers.map((h) => (
-                        <th
-                          key={h.id}
-                          onClick={h.column.getToggleSortingHandler()}
-                          className="px-3 py-2.5 cursor-pointer select-none whitespace-nowrap hover:text-txt"
-                        >
-                          {flexRender(h.column.columnDef.header, h.getContext())}
-                        </th>
-                      ))}
-                    </tr>
-                  ))}
-                </thead>
-                <tbody className="divide-y divide-borderCol text-xs">
-                  {groupedRows.map(([grpName, rows]) => {
-                    const isCol = collapsed[grpName];
-                    return (
-                      <React.Fragment key={grpName}>
-                        {groupBy !== 'none' && (
-                          <tr
-                            onClick={() => setCollapsed((p) => ({ ...p, [grpName]: !p[grpName] }))}
-                            className="bg-panelAlt/60 cursor-pointer hover:bg-panelAlt"
-                          >
-                            <td colSpan={columns.length} className="px-3 py-2 font-mono font-semibold text-txt">
-                              <div className="flex items-center gap-2">
-                                {isCol ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                                <span>{grpName}</span>
-                                <span className="text-muted font-normal">({rows.length} containers)</span>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                        {!isCol &&
-                          rows.map((row) => (
-                            <tr
-                              key={row.id}
-                              onClick={() => onSelectContainer(row.original)}
-                              className="hover:bg-violetAccent/10 cursor-pointer transition-colors"
-                            >
-                              {row.getVisibleCells().map((cell) => (
-                                <td key={cell.id} className="px-3 py-2.5 whitespace-nowrap">
-                                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                      </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="px-3.5 py-1.5 bg-[#0B66C3] text-white font-semibold text-[11px]">View related</div>
+            <div className="p-1 space-y-0.5 font-mono">
+              {([
+                ['clusters', 'Cluster', `cluster:${rowMenu.item.cluster || 'sentinel-prod-aks'}`],
+                ['pods', 'Pod', `service:${rowMenu.item.service}`],
+                ['deployments', 'Deployment', `service:${rowMenu.item.service}`],
+                ['replica_sets', 'Replicaset', `service:${rowMenu.item.service}`],
+                ['services', 'Service', `service:${rowMenu.item.service}`],
+                ['nodes', 'Node', `node:${rowMenu.item.node || 'sentinel-node-prod-01'}`],
+              ] as const).map(([resKey, label, chip]) => (
+                <button
+                  key={resKey}
+                  onClick={() => {
+                    setTagChips([chip]);
+                    setResource(resKey);
+                    setRowMenu(null);
+                  }}
+                  className="w-full text-left px-3 py-1.5 rounded hover:bg-panelAlt text-txt flex items-center gap-2"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#326CE5]" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="px-3.5 py-1.5 border-t border-borderCol text-[11px] font-semibold text-muted">Other actions</div>
+            <div className="p-1 space-y-0.5">
+              <button
+                onClick={() => {
+                  const target = rowMenu.item.container || { ...rowMenu.item, id: rowMenu.item.name, drawer_kind: 'deployment', k8s_labels: rowMenu.item.labels };
+                  onSelectContainer(target);
+                  setRowMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 rounded hover:bg-panelAlt text-txt"
+              >
+                View more details
+              </button>
+              <button
+                onClick={() => {
+                  onNavigateDashboard('overview');
+                  setRowMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 rounded hover:bg-panelAlt text-txt"
+              >
+                View pods dashboard
+              </button>
+              <button
+                onClick={() => {
+                  navigator.clipboard?.writeText(JSON.stringify(rowMenu.item.labels || {})).catch(() => {});
+                  setRowMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 rounded hover:bg-panelAlt text-txt"
+              >
+                Copy tags
+              </button>
             </div>
           </div>
         </div>

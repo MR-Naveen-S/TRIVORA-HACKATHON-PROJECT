@@ -632,8 +632,8 @@ class SentinelOrchestrator:
         self.brain.force_deterministic = True
         try:
             clear_all("sentinel-prod", self.cluster.prod)
-            # Warm up spotter baselines cleanly
-            for i in range(6):
+            # Warm up spotter baselines cleanly (12 ticks for rich startup timeseries & logs)
+            for i in range(12):
                 self.step(force_elapsed_s=float(i * 2))
 
             run_ids: list[str] = []
