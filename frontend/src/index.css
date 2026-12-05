@@ -1,0 +1,80 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #F3F5FA;
+  --panel: #FFFFFF;
+  --panel-alt: #E8ECF6;
+  --border: #CBD3E6;
+  --text: #0F172A;
+  --muted: #475569;
+  --code-bg: #F8FAFC;
+  --violet: #6D28D9;
+  --cyan: #0284C7;
+  --healthy: #059669;
+  --degraded: #D97706;
+  --critical: #DC2626;
+  --twin-badge-bg: rgba(2, 132, 199, 0.12);
+  --twin-badge-text: #0369A1;
+}
+
+.dark {
+  --bg: #0F1220;
+  --panel: #161A2E;
+  --panel-alt: #1C213B;
+  --border: #252A44;
+  --text: #E6E9F5;
+  --muted: #8A90B2;
+  --code-bg: #0A0C16;
+  --violet: #7C5CFF;
+  --cyan: #37D6F5;
+  --healthy: #2ED47A;
+  --degraded: #FFB020;
+  --critical: #FF4D6A;
+  --twin-badge-bg: rgba(55, 214, 245, 0.14);
+  --twin-badge-text: #7DD3FC;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes pulseRing {
+  0%, 100% {
+    stroke-opacity: 0.95;
+    transform: scale(1);
+  }
+  50% {
+    stroke-opacity: 0.35;
+    transform: scale(1.03);
+  }
+}
+
+.hex-pulse {
+  animation: pulseRing 1.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}

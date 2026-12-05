@@ -1,0 +1,93 @@
+# Hidden fault labels & test records (CH15).
+# Engine MUST NEVER import chaos/ or read this file during live inference.
+faults:
+  F1:
+    name: Memory leak
+    injected_by: "config cache_unbounded=true + recreate api"
+    reset_by: "cache_unbounded=false + recreate api"
+    observable_evidence: "m_ api mem slope & restarts; e_ config change; l_ OOM"
+    expected_diagnosis: "root api; unbounded cache flag"
+    correct_fix: "set_flag cache_unbounded=false"
+    safe_alternative: "restart_service api (relapses)"
+    risk: medium
+    can_auto: false
+    undo: "previous flag value"
+    business_integrity: "cache only; no data loss"
+
+  F2:
+    name: Bad deploy
+    injected_by: "api image v2 + recreate"
+    reset_by: "api image v1 + recreate"
+    observable_evidence: "e_ image tag change; m_ api error_rate; l_ 500 traces"
+    expected_diagnosis: "root api; bad deploy"
+    correct_fix: "rollback_image to v1"
+    safe_alternative: "none (restart does nothing)"
+    risk: medium
+    can_auto: false
+    undo: "redeploy current tag"
+    business_integrity: "count failed orders; no auto retry"
+
+  F3:
+    name: Pool starved
+    injected_by: "env DB_POOL=1 + recreate"
+    reset_by: "env DB_POOL=10 + recreate"
+    observable_evidence: "e_ env change; m_ p95, db_connections=1; l_ pool timeouts"
+    expected_diagnosis: "root api (pool config), db healthy"
+    correct_fix: "set_config DB_POOL=10"
+    safe_alternative: "none"
+    risk: medium
+    can_auto: false
+    undo: "previous DB_POOL value"
+    business_integrity: "count timed-out orders"
+
+  F4:
+    name: Slow query
+    injected_by: "drop idx_orders_user_id index"
+    reset_by: "recreate idx_orders_user_id index"
+    observable_evidence: "e_ index list change; m_ db cpu, api p95"
+    expected_diagnosis: "root db; missing index"
+    correct_fix: "create_index idx_orders_user_id"
+    safe_alternative: "none"
+    risk: medium
+    can_auto: false
+    undo: "drop index"
+    business_integrity: "index only; note lock time"
+
+  F5:
+    name: Poison job
+    injected_by: "insert crashing job row"
+    reset_by: "remove poison rows + restart worker"
+    observable_evidence: "q_ head job row; l_ worker crash trace; m_ worker restarts, queue_depth rising"
+    expected_diagnosis: "root worker; poison job"
+    correct_fix: "quarantine_job key=<job_id>"
+    safe_alternative: "none (restart fails)"
+    risk: low
+    can_auto: true
+    undo: "un-quarantine (rollback only)"
+    business_integrity: "jobs created == processed + quarantined + pending; replay_job high risk human only"
+
+  F6:
+    name: Traffic spike
+    injected_by: "load x5"
+    reset_by: "load x1"
+    observable_evidence: "m_ rps z > 4, p95, cpu"
+    expected_diagnosis: "root api; capacity"
+    correct_fix: "scale_api replicas=3"
+    safe_alternative: "none"
+    risk: low
+    can_auto: false
+    undo: "previous replica count"
+    business_integrity: "none"
+
+  F7:
+    name: DB down
+    injected_by: "stop db"
+    reset_by: "start db"
+    observable_evidence: "e_ container status down; m_ db_up=0, api errors; l_ connection refused"
+    expected_diagnosis: "root db; db down"
+    correct_fix: "start_service db"
+    safe_alternative: "restart_db (high, human)"
+    risk: low
+    can_auto: false
+    undo: "stop (not used)"
+    business_integrity: "orders failed counted; queued jobs persistent"

@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: project-sentinel-cloud
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn cloud.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: SENTINEL_MODE
+        value: cloud
+      - key: SENTINEL_CLOUD_TOKEN
+        sync: false
+      - key: SENTINEL_HMAC_SECRET
+        sync: false
+      - key: SENTINEL_LOCAL_PIN
+        sync: false

@@ -1,0 +1,51 @@
+# Recovery verification & durability specs (CH5, Plan §4.8)
+conditions:
+  - affected_service_health_passes
+  - journey_probe_passes
+  - primary_symptom_within_threshold
+  - supporting_metrics_no_regression_1_5x
+  - no_new_p1_p2_incident
+  - sample_rule_83pct_and_last_4_good
+
+fault_specs:
+  memory_leak:
+    required_metric: api_mem_mb
+    primary_symptom: "mem_slope < 0.5%/s and mem <= baseline * 1.20"
+    rollback_trigger: "mem_slope > 0.5%/s for 3 samples or journey fail"
+    durability: "no slope relapse under incident load"
+
+  bad_deploy:
+    required_metric: error_rate
+    primary_symptom: "error_rate <= 0.02"
+    rollback_trigger: "error_rate > 0.05 for 3 samples"
+    durability: "error_rate stays <= 0.02"
+
+  pool_starved:
+    required_metric: p95_ms
+    primary_symptom: "p95_ms <= baseline * 1.50 and db_connections > 1"
+    rollback_trigger: "p95_ms > baseline * 2.0 for 3 samples"
+    durability: "p95_ms holds under load"
+
+  slow_query:
+    required_metric: p95_ms
+    primary_symptom: "p95_ms <= baseline * 1.50"
+    rollback_trigger: "p95_ms > baseline * 2.0 for 3 samples"
+    durability: "p95_ms holds under load"
+
+  worker_poison_job:
+    required_metric: worker_restarts
+    primary_symptom: "worker_restarts == 0_delta and queue_depth falling"
+    rollback_trigger: "worker restart in verify window"
+    durability: "no new crash; jobs created == processed + quarantined + pending"
+
+  traffic_spike:
+    required_metric: p95_ms
+    primary_symptom: "p95_ms <= baseline * 1.50 at high load"
+    rollback_trigger: "p95_ms > baseline * 2.0 for 3 samples"
+    durability: "holds under x5 load"
+
+  service_down:
+    required_metric: db_up
+    primary_symptom: "db_up == 1 and error_rate <= 0.02"
+    rollback_trigger: "db down again or error_rate > 0.05"
+    durability: "db stays up; queue drains"
