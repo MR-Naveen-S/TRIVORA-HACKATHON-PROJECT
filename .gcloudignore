@@ -1,0 +1,12 @@
+# Upload list for `gcloud run deploy --source .` (overrides .gitignore)
+.env
+.git
+.venv/
+**/__pycache__/
+**/node_modules/
+frontend/dist/
+cloud/static/
+state/
+*.db
+*.log
+.pytest_cache/

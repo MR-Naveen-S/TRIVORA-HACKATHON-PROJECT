@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 import httpx
 
-from engine.config import SentinelConfig, get_config
+from engine.config import STATE_DIR, SentinelConfig, get_config
 from engine.diagnose.playbook import diagnose_from_bundle
 from engine.diagnose.schema import Diagnosis
 
@@ -62,6 +62,26 @@ class BrainCallRecord:
     latency_ms: float
     status: str
     error: str = ""
+    response_id: str = ""
+
+
+BRAIN_CALLS_LOG = STATE_DIR / "brain_calls.jsonl"
+
+
+def _persist_calls(records: list["BrainCallRecord"], incident_id: str) -> None:
+    """Append real brain calls to state/brain_calls.jsonl (proof log). Never raises."""
+    try:
+        from dataclasses import asdict
+        from datetime import datetime, timezone
+
+        BRAIN_CALLS_LOG.parent.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with BRAIN_CALLS_LOG.open("a", encoding="utf-8") as f:
+            for r in records:
+                row = {"ts_utc": ts, "incident_id": incident_id, **asdict(r)}
+                f.write(json.dumps(row) + "\n")
+    except Exception:
+        pass
 
 
 @dataclass
@@ -147,6 +167,7 @@ class AdaptionBrain(Brain):
             usd=usd,
             latency_ms=latency_ms,
             status="ok",
+            response_id=str(body.get("id", "")),
         )
         return BrainResult(
             diagnosis=diag,
@@ -368,6 +389,7 @@ class TieredBrain(Brain):
         if self.force_deterministic:
             res = self.tier3.diagnose(bundle, feedback=feedback)
             self.call_log.extend(res.call_records)
+            _persist_calls(res.call_records, str(bundle.get("incident_id", "default")))
             return res
 
         incident_id = str(bundle.get("incident_id", "default"))
@@ -392,6 +414,7 @@ class TieredBrain(Brain):
                 records.extend(res.call_records)
                 self.call_log.extend(res.call_records)
                 res.call_records = records
+                _persist_calls(records, incident_id)
                 return res
             except Exception as exc:
                 last_err = str(exc)
@@ -414,4 +437,5 @@ class TieredBrain(Brain):
                 records.append(rec)
                 self.call_log.append(rec)
 
+        _persist_calls(records, incident_id)
         raise BrainFailed(f"All tiers failed: {last_err}")

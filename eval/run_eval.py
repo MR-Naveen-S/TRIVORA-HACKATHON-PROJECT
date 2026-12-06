@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import time
@@ -59,7 +60,7 @@ def run_all_eval() -> dict:
                 cluster=RuntimeCluster(sub / "state"),
                 db_path=str(sub / "sentinel.db"),
             )
-            orch.brain.force_deterministic = True
+            orch.brain.force_deterministic = os.environ.get("SENTINEL_EVAL_LIVE_BRAIN", "") != "1"
             for i in range(6):
                 orch.step(force_elapsed_s=float(i * 2))
             inject(fid, "sentinel-prod", orch.cluster.prod)
