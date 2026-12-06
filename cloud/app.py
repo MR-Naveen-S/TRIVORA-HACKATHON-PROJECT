@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import asyncio
 import json
 import time
@@ -27,7 +29,7 @@ app.add_middleware(
 )
 app.include_router(threat_router)
 
-MAX_EVENT_BYTES = 65536
+MAX_EVENT_BYTES = int(os.environ.get("MAX_EVENT_BYTES", str(2 * 1024 * 1024)))
 RATE_WINDOW_S = 1.0
 RATE_LIMIT_PER_IP = 10
 CHAOS_COOLDOWN_S = 30.0
@@ -177,7 +179,7 @@ async def ingest_events(request: Request, authorization: str | None = Header(def
 
     body_bytes = await request.body()
     if len(body_bytes) > MAX_EVENT_BYTES:
-        raise HTTPException(status_code=413, detail="Payload exceeds 64 KB limit")
+        raise HTTPException(status_code=413, detail=f"Payload exceeds {MAX_EVENT_BYTES} byte limit")
 
     try:
         payload = json.loads(body_bytes.decode("utf-8"))

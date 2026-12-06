@@ -77,7 +77,7 @@ def _start_cloud_sync(orch: SentinelOrchestrator) -> None:
 
                 ok_flush, _ = orch.outbox.flush_to_cloud(cfg.cloud_url, cfg.cloud_token, limit=50)
                 snap = _snapshot_payload(orch)
-                with httpx.Client(timeout=2.0, trust_env=False) as client:
+                with httpx.Client(timeout=8.0, trust_env=False) as client:
                     client.post(
                         f"{cfg.cloud_url.rstrip('/')}/api/sync_snapshot",
                         json=snap,

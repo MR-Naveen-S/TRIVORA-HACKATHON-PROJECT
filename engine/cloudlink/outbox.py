@@ -60,19 +60,32 @@ class EdgeOutbox:
             self._queue = [ev for ev in self._queue if ev["seq"] > seq]
 
     def flush_to_cloud(self, cloud_url: str, bearer_token: str, limit: int = 100) -> tuple[bool, int]:
+        """Send queued events. On 413, halve the batch; a single oversize event is dropped so the queue never jams."""
         batch = self.peek_batch(limit=limit)
         if not batch:
             return True, 0
+        sent = 0
         try:
-            with httpx.Client(timeout=3.0, trust_env=False) as client:
-                r = client.post(
-                    f"{cloud_url.rstrip('/')}/api/events",
-                    json={"events": batch},
-                    headers={"Authorization": f"Bearer {bearer_token}"},
-                )
-                if r.status_code in (200, 201, 202):
-                    self.ack_up_to(batch[-1]["seq"])
-                    return True, len(batch)
-                return False, 0
+            with httpx.Client(timeout=8.0, trust_env=False) as client:
+                while batch:
+                    r = client.post(
+                        f"{cloud_url.rstrip('/')}/api/events",
+                        json={"events": batch},
+                        headers={"Authorization": f"Bearer {bearer_token}"},
+                    )
+                    if r.status_code in (200, 201, 202):
+                        self.ack_up_to(batch[-1]["seq"])
+                        sent += len(batch)
+                        break
+                    if r.status_code == 413:
+                        if len(batch) == 1:
+                            # Poison event: too big for cloud. Skip it so later events flow.
+                            self.ack_up_to(batch[0]["seq"])
+                            self.dropped_metric_count += 1
+                            break
+                        batch = batch[: len(batch) // 2]
+                        continue
+                    return sent > 0, sent
+            return True, sent
         except Exception:
-            return False, 0
+            return sent > 0, sent
