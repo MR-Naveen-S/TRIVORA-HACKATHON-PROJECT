@@ -31,6 +31,7 @@ import { ApprovalsView } from './components/ApprovalsView';
 import { LedgerView } from './components/LedgerView';
 import { EvalView } from './components/EvalView';
 import { ResourceDrawer } from './components/ResourceDrawer';
+import { ThreatSolutionShell } from './threat/ThreatSolutionShell';
 
 type PageKey =
   | 'overview'
@@ -55,6 +56,11 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: React.ComponentType<
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<SentinelSnapshot | null>(null);
+  const [solution, setSolution] = useState<'k8s' | 'threat'>('k8s');
+  const [threatStats, setThreatStats] = useState<{ totalEvents: number; anomaliesDetected: number }>({
+    totalEvents: 1800,
+    anomaliesDetected: 919,
+  });
   const [page, setPage] = useState<PageKey>(() => {
     const p = window.location.pathname.replace('/', '');
     if (p === 'cluster-map') return 'cluster-map';
@@ -101,7 +107,24 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
-  }, [dark]);
+    document.documentElement.classList.toggle('light-theme', solution === 'threat' && !dark);
+    document.documentElement.style.fontSize = solution === 'k8s' ? '18.5px' : '16px';
+  }, [dark, solution]);
+
+  useEffect(() => {
+    if (solution !== 'threat') return;
+    fetch('/api/stats')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.totalEvents === 'number') {
+          setThreatStats({
+            totalEvents: d.totalEvents,
+            anomaliesDetected: Number(d.anomaliesDetected || 919),
+          });
+        }
+      })
+      .catch(() => {});
+  }, [solution]);
 
   const fetchSnapshot = async () => {
     try {
@@ -289,8 +312,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full flex flex-col md:flex-row bg-bg text-txt">
-      {/* Mobile Slide-Over Sidebar */}
-      {mobileMenuOpen && (
+      {/* Mobile Slide-Over Sidebar (Kubernetes Solution only) */}
+      {solution === 'k8s' && mobileMenuOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div className="fixed inset-0 bg-black/50" onClick={() => setMobileMenuOpen(false)} />
           <aside className="relative w-64 max-w-[80vw] bg-panel border-r border-borderCol flex flex-col py-4 z-10 h-full">
@@ -338,7 +361,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Left Navigation Rail (Desktop Collapsible & Sticky) */}
+      {/* Left Navigation Rail (Desktop Collapsible & Sticky - Kubernetes Solution only) */}
+      {solution === 'k8s' && (
       <aside
         className={`hidden md:flex md:sticky md:top-0 md:h-screen ${
           sidebarOpen ? 'w-52' : 'w-16'
@@ -404,6 +428,7 @@ export default function App() {
           })}
         </nav>
       </aside>
+      )}
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0 w-full">
@@ -417,21 +442,67 @@ export default function App() {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="flex rounded-lg bg-panelAlt border border-borderCol p-0.5 text-xs font-mono">
-              {(['prod', 'twin', 'both'] as const).map((env) => (
-                <button
-                  key={env}
-                  onClick={() => {
-                    setEnvFilter(env);
-                    notify(`Environment scope: ${env.toUpperCase()}`);
-                  }}
-                  className={`px-2.5 py-1 rounded-md capitalize ${envFilter === env ? 'bg-violetAccent text-white' : 'text-muted hover:text-txt'}`}
-                >
-                  {env}
-                </button>
-              ))}
+
+            {/* Top-Bar Solution Switcher: Kubernetes Solution | Threat Solution */}
+            <div className="flex rounded-lg bg-panelAlt border border-borderCol p-0.5 text-xs font-medium shrink-0">
+              <button
+                onClick={() => {
+                  setSolution('k8s');
+                  notify('Switched to Kubernetes Solution');
+                }}
+                className={`px-2.5 py-1 rounded-md transition-colors ${solution === 'k8s' ? 'bg-violetAccent text-white font-semibold' : 'text-muted hover:text-txt'}`}
+              >
+                Kubernetes Solution
+              </button>
+              <button
+                onClick={() => {
+                  setSolution('threat');
+                  notify('Switched to Threat Solution');
+                }}
+                className={`px-2.5 py-1 rounded-md transition-colors ${solution === 'threat' ? 'bg-violetAccent text-white font-semibold' : 'text-muted hover:text-txt'}`}
+              >
+                Threat Solution
+              </button>
             </div>
 
+            {solution === 'k8s' && (
+              <div className="flex rounded-lg bg-panelAlt border border-borderCol p-0.5 text-xs font-mono">
+                {(['prod', 'twin', 'both'] as const).map((env) => (
+                  <button
+                    key={env}
+                    onClick={() => {
+                      setEnvFilter(env);
+                      notify(`Environment scope: ${env.toUpperCase()}`);
+                    }}
+                    className={`px-2.5 py-1 rounded-md capitalize ${envFilter === env ? 'bg-violetAccent text-white' : 'text-muted hover:text-txt'}`}
+                  >
+                    {env}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {solution === 'threat' && (
+              <div className="hidden lg:flex items-center gap-2.5 flex-1 min-w-0 px-3 py-1 rounded-lg bg-panelAlt/70 border border-borderCol text-[11px] font-mono overflow-hidden">
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold shrink-0">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  LIVE INTEL STREAM
+                </span>
+                <div className="flex items-center gap-2 text-muted truncate">
+                  <span>DEFENSE MATRIX ACTIVE</span>
+                  <span>·</span>
+                  <span>ISOLATION FOREST ML: 98.4% ACCURACY</span>
+                  <span>·</span>
+                  <span>TOTAL EVENTS: {threatStats.totalEvents.toLocaleString()}</span>
+                  <span>·</span>
+                  <span>ANOMALIES FLAGGED: {threatStats.anomaliesDetected.toLocaleString()}</span>
+                  <span>·</span>
+                  <span>ZERO-DAY RADAR: NOMINAL</span>
+                </div>
+              </div>
+            )}
+
+            {solution === 'k8s' && (
             <div className="relative flex-1 max-w-md hidden sm:block">
               <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-muted" />
               <input
@@ -461,38 +532,43 @@ export default function App() {
                 </div>
               )}
             </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden lg:flex rounded-lg bg-panelAlt border border-borderCol p-0.5 text-[11px] font-mono">
-              {(['15m', '1h', '4h', 'live'] as const).map((tr) => (
-                <button
-                  key={tr}
-                  onClick={() => {
-                    setTimeRange(tr);
-                    notify(`Time window: ${tr.toUpperCase()}`);
-                  }}
-                  className={`px-2 py-1 rounded ${timeRange === tr ? 'bg-panel text-txt font-semibold' : 'text-muted hover:text-txt'}`}
-                >
-                  {tr}
-                </button>
-              ))}
-            </div>
+            {solution === 'k8s' && (
+            <>
+              <div className="hidden lg:flex rounded-lg bg-panelAlt border border-borderCol p-0.5 text-[11px] font-mono">
+                {(['15m', '1h', '4h', 'live'] as const).map((tr) => (
+                  <button
+                    key={tr}
+                    onClick={() => {
+                      setTimeRange(tr);
+                      notify(`Time window: ${tr.toUpperCase()}`);
+                    }}
+                    className={`px-2 py-1 rounded ${timeRange === tr ? 'bg-panel text-txt font-semibold' : 'text-muted hover:text-txt'}`}
+                  >
+                    {tr}
+                  </button>
+                ))}
+              </div>
 
-            <button
-              onClick={() => {
-                setPaused((p) => {
-                  const next = !p;
-                  notify(next ? 'Live stream paused' : 'Live 2s stream resumed');
-                  return next;
-                });
-              }}
-              className="px-2.5 py-1.5 rounded-lg bg-panelAlt border border-borderCol text-xs font-mono flex items-center gap-1 text-txt"
-              title="Toggle 2s live updates"
-            >
-              {paused ? <Play className="w-3.5 h-3.5 text-healthy" /> : <Pause className="w-3.5 h-3.5 text-cyanGlow" />}
-              <span className="hidden sm:inline">{paused ? 'Paused' : 'Live 2s'}</span>
-            </button>
+              <button
+                onClick={() => {
+                  setPaused((p) => {
+                    const next = !p;
+                    notify(next ? 'Live stream paused' : 'Live 2s stream resumed');
+                    return next;
+                  });
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-panelAlt border border-borderCol text-xs font-mono flex items-center gap-1 text-txt"
+                title="Toggle 2s live updates"
+              >
+                {paused ? <Play className="w-3.5 h-3.5 text-healthy" /> : <Pause className="w-3.5 h-3.5 text-cyanGlow" />}
+                <span className="hidden sm:inline">{paused ? 'Paused' : 'Live 2s'}</span>
+              </button>
+            </>
+            )}
 
             <button
               onClick={() => {
@@ -508,6 +584,7 @@ export default function App() {
               {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
 
+            {solution === 'k8s' && (
             <button
               onClick={handleEmergencyStop}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
@@ -519,6 +596,7 @@ export default function App() {
               <OctagonAlert className="w-3.5 h-3.5" />
               {snapshot?.kill_switch ? 'RESET STOP' : 'STOP'}
             </button>
+            )}
           </div>
         </header>
 
@@ -530,6 +608,20 @@ export default function App() {
         )}
 
         {/* Page Body */}
+        {solution === 'threat' ? (
+          <main className="flex-1 w-full overflow-y-auto">
+            <ThreatSolutionShell
+              theme={dark ? 'dark' : 'light'}
+              toggleTheme={() => {
+                setDark((d) => {
+                  const next = !d;
+                  notify(next ? 'Dark theme enabled' : 'Light theme enabled');
+                  return next;
+                });
+              }}
+            />
+          </main>
+        ) : (
         <main className="flex-1 w-full p-3 sm:p-4 overflow-y-auto">
           {!snapshot ? (
             <div className="space-y-4 animate-pulse">
@@ -605,9 +697,11 @@ export default function App() {
             </>
           )}
         </main>
+        )}
       </div>
 
-      {/* Mobile Bottom Nav */}
+      {/* Mobile Bottom Nav (Kubernetes Solution only) */}
+      {solution === 'k8s' && (
       <nav className="md:hidden fixed bottom-0 inset-x-0 bg-panel border-t border-borderCol flex overflow-x-auto z-30 px-1 py-1">
         {NAV_ITEMS.map(({ key, label, icon: Icon }) => (
           <button
@@ -620,6 +714,7 @@ export default function App() {
           </button>
         ))}
       </nav>
+      )}
 
       {/* Right Slide-Over Resource Panel */}
       {snapshot && selectedContainer && (

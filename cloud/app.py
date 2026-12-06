@@ -15,15 +15,17 @@ from fastapi.staticfiles import StaticFiles
 
 from engine.config import ROOT_DIR, get_config
 from engine.govern.approval import build_signed_command
+from engine.threat_router import router as threat_router
 
 cfg = get_config()
-app = FastAPI(title="Project Sentinel Cloud", version="2.0.0")
+app = FastAPI(title="Healy Cloud Console", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(threat_router)
 
 MAX_EVENT_BYTES = 65536
 RATE_WINDOW_S = 1.0

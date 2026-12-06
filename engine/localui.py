@@ -19,15 +19,17 @@ from engine.config import EVAL_RESULTS_DIR, ROOT_DIR, get_config
 from engine.detect.blast import estimate_blast_radius
 from engine.orchestrator import SentinelOrchestrator
 from engine.telemetry.k8s_inventory import build_k8s_inventory
+from engine.threat_router import router as threat_router
 
 cfg = get_config()
-app = FastAPI(title="Project Sentinel Edge Console", version="2.0.0")
+app = FastAPI(title="Healy Unified Operations Console", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(threat_router)
 
 ORCH: Optional[SentinelOrchestrator] = None
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
