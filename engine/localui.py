@@ -94,6 +94,8 @@ def _start_cloud_sync(orch: SentinelOrchestrator) -> None:
                     act = cmd.get("action")
                     if act == "stop":
                         orch.actuator.activate_kill_switch("Emergency stop from Cloud")
+                    elif act == "reset_stop":
+                        orch.actuator.reset_kill_switch()
                     elif act == "inject":
                         fid = str((cmd.get("params") or {}).get("fault_id", "")).upper()
                         if fid == "CLEAR":

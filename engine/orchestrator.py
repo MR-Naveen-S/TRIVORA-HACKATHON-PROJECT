@@ -93,7 +93,7 @@ class SentinelOrchestrator:
 
     def next_cmd_seq(self) -> int:
         with self._lock:
-            self._cmd_seq += 1
+            self._cmd_seq = max(self._cmd_seq, self.verifier.last_seq) + 1
             return self._cmd_seq
 
     def start_background_loop(self) -> None:

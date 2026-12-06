@@ -157,6 +157,15 @@ class CommandVerifier:
                 self.executed_cmd_ids.add(cmd_id)
                 return True, 200, "Emergency stop accepted"
 
+            # 6b. Reset of the kill switch: same signature/PIN rules as stop
+            if action == "reset_stop":
+                if pin is not None and pin != self.local_pin:
+                    return False, 403, "Invalid PIN for stop reset"
+                self.last_seq = seq
+                self.seen_nonces.add(nonce)
+                self.executed_cmd_ids.add(cmd_id)
+                return True, 200, "Emergency stop reset accepted"
+
             # 7. Inject command allowed for /judge demo harness
             if action == "inject":
                 self.last_seq = seq

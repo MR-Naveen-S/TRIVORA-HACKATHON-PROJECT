@@ -263,9 +263,8 @@ def judge_inject(body: dict[str, Any], request: Request) -> dict[str, Any]:
     fault_id = str(body.get("fault_id", "F5")).upper()
     CLOUD_STATE["last_chaos_ts"] = now
     CLOUD_STATE["active_fault"] = fault_id
-    CLOUD_STATE["cmd_seq"] += 1
     cmd = build_signed_command(
-        CLOUD_STATE["cmd_seq"],
+        _next_cloud_seq(),
         "inject",
         {"fault_id": fault_id},
         "JUDGE",
@@ -279,10 +278,37 @@ def judge_inject(body: dict[str, Any], request: Request) -> dict[str, Any]:
 @app.post("/api/chaos/clear")
 def judge_clear() -> dict[str, Any]:
     CLOUD_STATE["active_fault"] = None
-    CLOUD_STATE["cmd_seq"] += 1
-    cmd = build_signed_command(CLOUD_STATE["cmd_seq"], "inject", {"fault_id": "CLEAR"}, "JUDGE", "", cfg.hmac_secret)
+    cmd = build_signed_command(_next_cloud_seq(), "inject", {"fault_id": "CLEAR"}, "JUDGE", "", cfg.hmac_secret)
     CLOUD_STATE["pending_commands"].append(cmd)
     return {"cleared": True}
+
+
+def _next_cloud_seq() -> int:
+    # ms clock keeps cloud seq above the edge's local counter (verifier needs monotonic seq)
+    CLOUD_STATE["cmd_seq"] = max(CLOUD_STATE["cmd_seq"] + 1, int(time.time() * 1000))
+    return CLOUD_STATE["cmd_seq"]
+
+
+def _queue_stop_command(action: str, body: dict[str, Any] | None) -> dict[str, Any]:
+    pin = str((body or {}).get("pin", ""))
+    if pin != cfg.local_pin:
+        raise HTTPException(status_code=403, detail="Invalid PIN")
+    cmd = build_signed_command(_next_cloud_seq(), action, {}, "SYSTEM", "", cfg.hmac_secret)
+    CLOUD_STATE["pending_commands"].append(cmd)
+    # mirror right away so the UI flips before the next edge sync
+    if CLOUD_STATE["latest_snapshot"] is not None:
+        CLOUD_STATE["latest_snapshot"]["kill_switch"] = action == "stop"
+    return {"ok": True, "queued": True, "command_id": cmd["id"]}
+
+
+@app.post("/api/stop")
+def cloud_stop(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    return _queue_stop_command("stop", body)
+
+
+@app.post("/api/stop/reset")
+def cloud_reset_stop(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    return _queue_stop_command("reset_stop", body)
 
 
 @app.post("/api/approvals/{incident_id}")
@@ -295,9 +321,8 @@ def cloud_approve(incident_id: str, body: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Unsupported action")
     snap_inc = next((i for i in (CLOUD_STATE["latest_snapshot"].get("incidents") or []) if i.get("incident_id") == incident_id), None)
     plan_hash = str(body.get("plan_hash") or (snap_inc or {}).get("plan_hash", ""))
-    CLOUD_STATE["cmd_seq"] += 1
     cmd = build_signed_command(
-        CLOUD_STATE["cmd_seq"],
+        _next_cloud_seq(),
         action,
         {},
         incident_id,

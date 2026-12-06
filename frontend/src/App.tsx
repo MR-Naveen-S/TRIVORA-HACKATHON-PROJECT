@@ -238,15 +238,18 @@ export default function App() {
   };
 
   const handleEmergencyStop = async () => {
-    if (snapshot?.kill_switch) {
-      await fetch('/api/stop/reset', { method: 'POST' });
+    const reset = !!snapshot?.kill_switch;
+    const r = await fetch(reset ? '/api/stop/reset' : '/api/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: '2026' }),
+    });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: `HTTP ${r.status}` }));
+      notify(`Stop ${reset ? 'reset' : 'request'} failed: ${err.detail || r.status}`, 'err');
+    } else if (reset) {
       notify('Emergency stop reset');
     } else {
-      await fetch('/api/stop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: '2026' }),
-      });
       notify('Emergency stop activated: production mutations halted', 'err');
     }
     await fetchSnapshot();
