@@ -152,6 +152,27 @@ def _build_cloud_snapshot() -> dict[str, Any]:
     }
 
 
+@app.on_event("startup")
+def _start_embedded_edge() -> None:
+    """EMBEDDED_EDGE=1: run the Sentinel edge loop inside this process, so no laptop is needed.
+    It talks to this same server over loopback, so all cloud endpoints behave the same."""
+    if os.environ.get("EMBEDDED_EDGE", "0") != "1":
+        return
+    import threading
+
+    port = os.environ.get("PORT", "8080")
+    os.environ["SENTINEL_CLOUD_URL"] = f"http://127.0.0.1:{port}"
+
+    def _boot() -> None:
+        time.sleep(3.0)  # let uvicorn bind the port first
+        from engine import localui
+
+        localui.cfg.cloud_url = os.environ["SENTINEL_CLOUD_URL"]
+        localui.get_orchestrator()
+
+    threading.Thread(target=_boot, daemon=True, name="embedded-edge").start()
+
+
 @app.get("/healthz")
 def healthz() -> dict[str, Any]:
     return {"status": "ok", "service": "sentinel-cloud", "edge_online": _is_edge_online()}
