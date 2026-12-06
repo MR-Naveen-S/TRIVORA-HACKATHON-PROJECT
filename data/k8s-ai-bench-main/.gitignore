@@ -1,0 +1,25 @@
+# Binary
+k8s-ai-bench
+kubectl-ai
+gatekeeper-taskgen/gatekeeper-taskgen
+
+# Log files
+*.log
+trace.log
+
+# IDE specific files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Go specific
+*.test
+*.out
+/vendor/
+
+# Build artifacts
+.build/
+
+# kubeconfig
+kubeconfig.yaml
